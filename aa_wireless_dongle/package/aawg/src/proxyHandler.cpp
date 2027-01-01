@@ -60,12 +60,16 @@ ssize_t AAWProxy::readFully(int fd, unsigned char *buffer, size_t nbyte, std::at
 
         buffer += len;
         remaining_bytes -= len;
+        if (remaining_bytes) m_partial_frame.progress();
     }
 
     return nbyte;
 }
 
-ssize_t AAWProxy::writeFully(int fd, const unsigned char *buffer, size_t nbyte, std::atomic<bool>& should_exit) {
+ssize_t AAWProxy::writeFully(int fd, const unsigned char *buffer, size_t nbyte, std::atomic<bool>& should_exit,
+                             PendingIo& pending) {
+    PendingIo::ClearOnReturn clear{pending};
+    pending.progress();
     size_t remaining_bytes = nbyte;
     while (remaining_bytes > 0) {
         ssize_t len = write(fd, buffer, remaining_bytes);
@@ -88,12 +92,14 @@ ssize_t AAWProxy::writeFully(int fd, const unsigned char *buffer, size_t nbyte, 
 
         buffer += len;
         remaining_bytes -= len;
+        if (remaining_bytes) pending.progress();
     }
 
     return nbyte;
 }
 
 ssize_t AAWProxy::readMessage(int fd, unsigned char *buffer, size_t buffer_len, std::atomic<bool>& should_exit) {
+    PendingIo::ClearOnReturn clear{m_partial_frame};
     size_t header_length = 4;
     if (ssize_t len = readFully(fd, buffer, header_length, should_exit); len <= 0) {
         return len;
@@ -114,6 +120,7 @@ ssize_t AAWProxy::readMessage(int fd, unsigned char *buffer, size_t buffer_len, 
         return -1;
     }
 
+    m_partial_frame.progress();
     if (ssize_t len = readFully(fd, buffer + header_length, message_length, should_exit); len <= 0) {
         return len;
     }
@@ -148,7 +155,8 @@ void AAWProxy::forward(ProxyDirection direction, std::atomic<bool>& should_exit)
             break;
     }
 
-    ProxyDiagnostics diagnostics(Config::instance()->getProxyDiagnostics(),
+    PendingIo& pending = read_message ? m_usb_write : m_tcp_write;
+    ProxyDiagnostics diagnostics(m_diagnostics,
         direction == ProxyDirection::TCP_to_USB ? "TCP->USB" : "USB->TCP",
         direction == ProxyDirection::TCP_to_USB ? m_tcp_fd : -1);
 
@@ -194,7 +202,7 @@ void AAWProxy::forward(ProxyDirection direction, std::atomic<bool>& should_exit)
 
         // Write
         const auto write_start = diagnostics.begin();
-        ssize_t wlen = writeFully(write_fd, buffer.data(), len, should_exit);
+        ssize_t wlen = writeFully(write_fd, buffer.data(), len, should_exit, pending);
         const int write_errno = errno;
         diagnostics.writeCompleted(write_start, wlen);
         if (!forwarded && wlen > 0) {
@@ -268,7 +276,7 @@ void AAWProxy::handleClient(int server_sock) {
         return;
     }
     Logger::instance()->info("Proxy settings: TCP_NODELAY=%d diagnostics=%d\n",
-        no_delay, Config::instance()->getProxyDiagnostics());
+        no_delay, m_diagnostics);
 
     // Phone connected via TCP, we can stop retrying bluetooth connection
     BluetoothHandler::instance().stopConnectWithRetry();
@@ -318,6 +326,28 @@ void AAWProxy::handleClient(int server_sock) {
         tcp_usb_thread = std::thread(&AAWProxy::forward, this, ProxyDirection::TCP_to_USB, std::ref(should_exit));
         m_forwarding_threads[ProxyDirection::USB_to_TCP] = usb_tcp_thread.native_handle();
         m_forwarding_threads[ProxyDirection::TCP_to_USB] = tcp_usb_thread.native_handle();
+    }
+
+    // Sample from this otherwise idle thread, even while both workers are
+    // blocked. Only the existing error/timeout path can cancel forwarding.
+    if (m_diagnostics) {
+        auto report = [](PendingIo& pending, const char* direction, const char* operation) {
+            if (auto age = pending.stalledFor()) {
+                const auto stamp = Connection::instance().stamp();
+                Logger::instance()->info(
+                    "Proxy stall %s operation=%s age_ms=%u attempt=%u elapsed_ms=%lld\n",
+                    direction, operation, *age, stamp.id, stamp.ms);
+            }
+        };
+        std::unique_lock<std::mutex> lock(m_forwarding_threads_mutex);
+        while (!m_forwarding_threads_changed.wait_for(lock, std::chrono::seconds(1),
+                                                     [&] { return should_exit.load(); })) {
+            lock.unlock();
+            report(m_partial_frame, "TCP->USB", "partial_frame");
+            report(m_usb_write, "TCP->USB", "write");
+            report(m_tcp_write, "USB->TCP", "write");
+            lock.lock();
+        }
     }
 
     usb_tcp_thread.join();

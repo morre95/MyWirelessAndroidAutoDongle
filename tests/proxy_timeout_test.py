@@ -15,16 +15,19 @@ HARNESS = r'''
 #include <csignal>
 #include <cstring>
 #include <thread>
+#include <vector>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include "pendingIo.h"
 
-// Compile the actual method bodies below with only their required interface.
-// These readers have no member state; the full daemon requires BlueZ/USB.
+// Compile the actual methods below without requiring BlueZ/USB on the host.
 class AAWProxy {
 public:
+    PendingIo m_partial_frame{true};
     ssize_t readFully(int, unsigned char*, size_t, std::atomic<bool>&);
     ssize_t readMessage(int, unsigned char*, size_t, std::atomic<bool>&);
+    ssize_t writeFully(int, const unsigned char*, size_t, std::atomic<bool>&, PendingIo&);
 };
 
 // PRODUCTION_READERS
@@ -57,6 +60,64 @@ int main(int argc, char** argv) {
     unsigned char received[32]{};
     std::atomic<bool> stop{false};
     AAWProxy reader;
+    if (strcmp(argv[1], "watch") == 0) {
+        PendingIo off{false};
+        off.progress();
+        assert(!off.stalledFor(0));
+        // Waiting for the first byte is ordinary idle time. Feed part of
+        // a header, then part of the body while the worker is still blocked.
+        const timeval longWait{2, 0};
+        assert(setsockopt(proxy, SOL_SOCKET, SO_RCVTIMEO, &longWait, sizeof(longWait)) == 0);
+        std::thread worker([&]{
+            assert(reader.readMessage(proxy, received, sizeof(received), stop) == sizeof(frame));
+        });
+        auto waitForStall = [](PendingIo& pending) {
+            for (int tries = 0; tries < 200; ++tries) {
+                if (pending.stalledFor(10)) return;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            assert(false);
+        };
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(!reader.m_partial_frame.stalledFor(10));
+        assert(write(phone, frame, 2) == 2);
+        waitForStall(reader.m_partial_frame);
+        assert(!reader.m_partial_frame.stalledFor(10));
+        assert(write(phone, frame + 2, 3) == 3);
+        waitForStall(reader.m_partial_frame);
+        assert(write(phone, frame + 5, 2) == 2);
+        worker.join();
+        assert(!reader.m_partial_frame.stalledFor(0));
+        assert(!stop);
+        // Back-pressure on either destination. Use a filled pipe for USB.
+        for (int dest : {0, 1}) {
+            int fds[2];
+            assert(pipe(fds) == 0);
+            int fd = dest ? proxy : fds[1];
+            int small = 4096;
+            assert(setsockopt(proxy, SOL_SOCKET, SO_SNDBUF, &small, sizeof(small)) == 0);
+            std::vector<unsigned char> data(1024 * 1024, 17);
+            PendingIo pending{true};
+            std::thread writer([&]{
+                assert(reader.writeFully(fd, data.data(), data.size(), stop, pending)
+                       == static_cast<ssize_t>(data.size()));
+            });
+            waitForStall(pending);
+            assert(!stop);
+            std::vector<unsigned char> output(data.size());
+            size_t n = 0;
+            while (n < data.size()) {
+                auto got = read(dest ? phone : fds[0], output.data() + n, output.size() - n);
+                assert(got > 0);
+                n += got;
+            }
+            writer.join();
+            assert(data == output && !pending.stalledFor(0));
+            close(fds[0]);
+            close(fds[1]);
+        }
+        return 0;
+    }
     std::thread sender;
     const bool complete = strcmp(argv[1], "fragmented") == 0 || signalTest;
     if (complete) {
@@ -115,13 +176,11 @@ class ProxyTimeoutTests(unittest.TestCase):
         source = SOURCE.read_text()
         # Extract verbatim definitions, not a reimplementation of their logic.
         readers = source[source.index('ssize_t AAWProxy::readFully('):
-                         source.index('ssize_t AAWProxy::writeFully(')]
-        readers += source[source.index('ssize_t AAWProxy::readMessage('):
                           source.index('void AAWProxy::forward(')]
         cpp = Path(cls.tmp.name) / 'proxy-timeout-test.cpp'
         cpp.write_text(HARNESS.replace('// PRODUCTION_READERS', readers))
         subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
-                        '-pthread', str(cpp), '-o', str(cls.binary)], check=True)
+                        '-pthread', '-I', str(SOURCE.parent), str(cpp), '-o', str(cls.binary)], check=True)
 
     def run_case(self, case):
         # Bound the old infinite retry loop so regressions fail instead of hang.
@@ -129,6 +188,9 @@ class ProxyTimeoutTests(unittest.TestCase):
 
     def test_idle_connection_times_out(self):
         self.run_case('idle')
+
+    def test_watch_passive_while_blocked_and_progress_resets(self):
+        self.run_case('watch')
 
     def test_partial_header_times_out(self):
         self.run_case('partial-header')

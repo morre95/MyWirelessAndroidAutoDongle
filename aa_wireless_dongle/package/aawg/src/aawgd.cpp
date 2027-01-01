@@ -45,7 +45,7 @@ int main(void) {
             UsbManager::instance().enableDefaultAndWaitForAccessory();
         }
 
-        AAWProxy proxy;
+        AAWProxy proxy(Config::instance()->getProxyDiagnostics());
         std::optional<std::thread> proxyThread = proxy.startServer(Config::instance()->getWifiInfo().port);
 
         if (!proxyThread) {

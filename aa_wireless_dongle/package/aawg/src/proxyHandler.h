@@ -7,10 +7,12 @@
 #include <optional>
 #include <thread>
 #include <pthread.h>
+#include "pendingIo.h"
 
 class AAWProxy {
 public:
-    AAWProxy() = default;
+    explicit AAWProxy(bool diagnostics) : m_diagnostics(diagnostics),
+        m_partial_frame(diagnostics), m_tcp_write(diagnostics), m_usb_write(diagnostics) {}
     AAWProxy(const AAWProxy&) = delete;
     AAWProxy& operator=(const AAWProxy&) = delete;
     ~AAWProxy();
@@ -28,12 +30,15 @@ private:
     void stopForwarding(ProxyDirection finished, std::atomic<bool>& should_exit);
 
     ssize_t readFully(int fd, unsigned char *buf, size_t nbyte, std::atomic<bool>& should_exit);
-    ssize_t writeFully(int fd, const unsigned char *buf, size_t nbyte, std::atomic<bool>& should_exit);
+    ssize_t writeFully(int fd, const unsigned char *buf, size_t nbyte, std::atomic<bool>& should_exit,
+                       PendingIo& pending);
     ssize_t readMessage(int fd, unsigned char *buf, size_t nbyte, std::atomic<bool>& should_exit);
     void closeDescriptors();
 
     int m_usb_fd = -1;
     int m_tcp_fd = -1;
+    const bool m_diagnostics;
+    PendingIo m_partial_frame, m_tcp_write, m_usb_write;
 
     // Forwarding threads that are still running, so they can be interrupted.
     // A thread removes itself before it exits, so every handle here is alive.

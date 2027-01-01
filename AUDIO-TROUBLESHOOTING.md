@@ -148,6 +148,14 @@ while the daemon uses 0 if the setting is absent. SSH is off by default.
 
 ## Recovery after a stalled connection
 
+When diagnostics are enabled, the client thread samples outstanding operations
+once per second. A `Proxy stall` warning means a write or an incomplete TCP
+frame made no observable progress for at least three seconds. A read waiting
+for its first byte is idle. Each warning includes direction, operation, age,
+attempt and elapsed time. The observer never resets a session. Before trying
+automatic recovery, check for false positives during pauses, calls, quiet
+maps and normal driving on both boards.
+
 The daemon now ends the session when its existing 10-second TCP receive timeout
 expires, including when only part of a frame has arrived. Previously the reader
 retried the timeout indefinitely. The log now identifies this case as
