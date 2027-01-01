@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "connection.h"
+#include "statusLed.h"
 
 static std::vector<std::string> lines;
 Logger::Logger() {}
@@ -24,6 +25,16 @@ int main() {
     Connection log;
     using Light = Connection::Light;
     using Step = Connection::Step;
+    for (unsigned tick = 0; tick < 40; ++tick) {
+        assert(StatusLed::on(Light::Phone, tick) == (tick % 20 == 0 || tick % 20 == 3));
+        assert(StatusLed::on(Light::Car, tick) == (tick % 20 < 10));
+        assert(StatusLed::on(Light::Active, tick));
+        assert(StatusLed::on(Light::Error, tick) == (tick % 4 < 2));
+    }
+    assert(!StatusLed::validName(""));
+    assert(!StatusLed::validName("../status"));
+    assert(!StatusLed::validName(".."));
+    assert(StatusLed::validName("board:green:status"));
     for (auto mode : {ConnectionStrategy::PHONE_FIRST, ConnectionStrategy::USB_FIRST,
                       ConnectionStrategy::DONGLE_MODE}) {
         log.begin(mode);

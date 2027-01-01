@@ -4,6 +4,7 @@
 
 #include "common.h"
 #include "connection.h"
+#include "statusLed.h"
 #include "bluetoothHandler.h"
 #include "proxyHandler.h"
 #include "uevent.h"
@@ -28,6 +29,7 @@ int main(void) {
     UsbManager::instance().init();
     BluetoothHandler::instance().init();
 
+    StatusLed statusLed;
     ConnectionStrategy connectionStrategy = Config::instance()->getConnectionStrategy();
     if (connectionStrategy == ConnectionStrategy::DONGLE_MODE) {
         BluetoothHandler::instance().powerOn();

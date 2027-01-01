@@ -63,6 +63,12 @@ The Zero W and Zero 2 W images default to channel 6 on 2.4 GHz. The Pi 3 A+,
 Pi 4, Pi 5 and Radxa ZERO 3W images request channel 36 on 5 GHz. Set
 `AAWG_COUNTRY_CODE` to the country you drive in and check the active channel.
 
+If your board exposes a spare LED in [Linux sysfs](https://docs.kernel.org/leds/leds-class.html),
+set `AAWG_STATUS_LED` to its name under `/sys/class/leds`. Leave it unset
+by default. A double pulse means waiting for the phone, a slow blink means
+waiting for the head unit, steady light indicates traffic forwarded both
+ways and a fast blink signals an error or session end. The daemon skips
+LEDs with an active kernel trigger. A steady light does not verify playback.
 
 ## Troubleshoot
 
