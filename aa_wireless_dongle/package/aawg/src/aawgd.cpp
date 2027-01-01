@@ -3,6 +3,7 @@
 #include <signal.h>
 
 #include "common.h"
+#include "connection.h"
 #include "bluetoothHandler.h"
 #include "proxyHandler.h"
 #include "uevent.h"
@@ -33,6 +34,7 @@ int main(void) {
     }
 
     while (true) {
+        Connection::instance().begin(connectionStrategy);
         Logger::instance()->info("Connection Strategy: %d\n", connectionStrategy);
 
         // Per connection setup and processing
@@ -55,6 +57,7 @@ int main(void) {
         std::optional<std::thread> btConnectionThread = BluetoothHandler::instance().connectWithRetry();
 
         proxyThread->join();
+        Connection::instance().event(Connection::Step::Stopped);
 
         if (btConnectionThread) {
             BluetoothHandler::instance().stopConnectWithRetry();

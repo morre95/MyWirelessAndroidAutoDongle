@@ -3,6 +3,7 @@
 #include <future>
 
 #include "common.h"
+#include "connection.h"
 #include "uevent.h"
 #include "usb.h"
 
@@ -97,7 +98,7 @@ bool UsbManager::enableDefaultAndWaitForAccessory(std::chrono::milliseconds time
     std::shared_ptr<std::promise<void>> accessoryPromise = std::make_shared<std::promise<void>>();
     std::weak_ptr<std::promise<void>> accessoryPromiseWeak = accessoryPromise;
 
-    UeventMonitor::instance().addHandler([accessoryPromiseWeak](UeventEnv env) {
+    UeventMonitor::instance().addHandler([accessoryPromiseWeak, attempt = Connection::instance().stamp().id](UeventEnv env) {
         std::shared_ptr<std::promise<void>> accessoryPromise = accessoryPromiseWeak.lock();
 
         // If the promise is no longer active, nothing to do.
@@ -113,7 +114,7 @@ bool UsbManager::enableDefaultAndWaitForAccessory(std::chrono::milliseconds time
             return false;
         }
 
-        // Got an accessory start event
+        Connection::instance().event(Connection::Step::AccessoryStart, attempt);
         Logger::instance()->info("USB Manager: Received accessory start request\n");
         UsbManager::instance().switchToAccessoryGadget();
         accessoryPromise->set_value();

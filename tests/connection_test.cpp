@@ -1,0 +1,62 @@
+#include <cassert>
+#include <cstdarg>
+#include <string>
+#include <vector>
+#include "connection.h"
+
+static std::vector<std::string> lines;
+Logger::Logger() {}
+Logger::~Logger() {}
+Logger* Logger::instance() {
+    static Logger logger;
+    return &logger;
+}
+void Logger::info(const char* fmt, ...) {
+    char buffer[256];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buffer, sizeof(buffer), fmt, args);
+    va_end(args);
+    lines.emplace_back(buffer);
+}
+
+int main() {
+    Connection log;
+    using Light = Connection::Light;
+    using Step = Connection::Step;
+    for (auto mode : {ConnectionStrategy::PHONE_FIRST, ConnectionStrategy::USB_FIRST,
+                      ConnectionStrategy::DONGLE_MODE}) {
+        log.begin(mode);
+        const auto attempt = log.stamp().id;
+        assert(attempt > 0);
+        if (mode == ConnectionStrategy::USB_FIRST) {
+            assert(log.light() == Light::Car);
+            log.event(Step::AccessoryStart);
+        }
+        assert(log.light() == Light::Phone);
+        log.event(Step::Bluetooth, attempt);
+        log.event(Step::WifiRejected, attempt, -3);
+        assert(log.light() == Light::Error);
+        log.event(Step::Bluetooth, attempt);
+        assert(log.light() == Light::Phone);
+        log.event(Step::Tcp);
+        assert(log.light() == Light::Car);
+        log.event(Step::AccessoryOpen);
+        log.event(Step::ToCar);
+        log.event(Step::ToCar);
+        assert(log.light() != Light::Active);
+        log.event(Step::ToPhone);
+        assert(log.light() == Light::Active);
+        log.event(Step::WifiTimeout, attempt);
+        assert(log.light() == Light::Active);
+        log.event(Step::Stopped);
+        assert(log.light() == Light::Error);
+        const auto count = lines.size();
+        log.event(Step::WifiUnknown, attempt);
+        assert(lines.size() == count);
+    }
+    assert(lines.front().find("attempt=1 elapsed_ms=") != std::string::npos);
+    assert(lines.back().find("attempt=3 ") != std::string::npos);
+    assert(lines.back().find("step=stopped") != std::string::npos);
+    puts("Connection timeline tests passed");
+}

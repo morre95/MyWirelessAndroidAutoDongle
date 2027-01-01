@@ -14,6 +14,7 @@
 #include <string>
 
 #include "common.h"
+#include "connection.h"
 #include "usb.h"
 #include "bluetoothHandler.h"
 #include "proxyHandler.h"
@@ -151,6 +152,7 @@ void AAWProxy::forward(ProxyDirection direction, std::atomic<bool>& should_exit)
         direction == ProxyDirection::TCP_to_USB ? "TCP->USB" : "USB->TCP",
         direction == ProxyDirection::TCP_to_USB ? m_tcp_fd : -1);
 
+    bool forwarded = false;
     while (!should_exit) {
         // Read
         const auto read_start = diagnostics.begin();
@@ -195,6 +197,11 @@ void AAWProxy::forward(ProxyDirection direction, std::atomic<bool>& should_exit)
         ssize_t wlen = writeFully(write_fd, buffer.data(), len, should_exit);
         const int write_errno = errno;
         diagnostics.writeCompleted(write_start, wlen);
+        if (!forwarded && wlen > 0) {
+            Connection::instance().event(direction == ProxyDirection::TCP_to_USB ?
+                Connection::Step::ToCar : Connection::Step::ToPhone);
+            forwarded = true;
+        }
         diagnostics.report();
         errno = write_errno;
 
@@ -249,6 +256,7 @@ void AAWProxy::handleClient(int server_sock) {
 
     close(server_sock);
 
+    Connection::instance().event(Connection::Step::Tcp);
     Logger::instance()->info("Tcp server accepted connection\n");
 
     // Send small headunit responses promptly. This only affects Pi->phone
@@ -275,6 +283,8 @@ void AAWProxy::handleClient(int server_sock) {
         Logger::instance()->info("error opening /dev/usb_accessory: %s\n", strerror(errno));
         return;
     }
+
+    Connection::instance().event(Connection::Step::AccessoryOpen);
 
     // Set timeout on the TCP socket
     struct timeval tv = {

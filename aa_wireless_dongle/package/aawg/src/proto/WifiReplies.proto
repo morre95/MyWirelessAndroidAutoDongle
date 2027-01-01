@@ -1,0 +1,11 @@
+syntax = "proto2";
+option optimize_for = LITE_RUNTIME;
+
+// Only observe the status fields of the legacy wireless launch messages.
+// Optional raw values preserve missing and unfamiliar statuses separately.
+message WifiStartResponse {
+    optional int32 status = 3;
+}
+message WifiConnectStatus {
+    optional int32 status = 1;
+}
