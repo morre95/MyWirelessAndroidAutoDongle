@@ -6,6 +6,8 @@ Proposed for release; the engineering source baseline below is selected for subs
 
 ## Date
 
+2027-01-01 update. The [upstream SDIO configuration](#upstream-sdio-configuration) replaces the Radxa transmit-power table. Hardware validation of this change is pending.
+
 2026-10-14; engineering source selection updated 2026-10-21; diagnostic mainline boot and radio-reset evidence added 2026-10-22; mainline Bluetooth attachment result and task #5 closure review added 2026-10-23; shipping kernel/boot-component defconfig build and first microSD image boots added 2026-10-23; AIC driver package in the shipping defconfig, USB accessory negotiation on the board, the redistributable linux-firmware baseline and radio startup with pairing added 2026-10-24.
 
 ## Context
@@ -37,7 +39,7 @@ Existing Pi source pins and the Buildroot submodule remain unchanged.
 | Kernel | Linux 6.12.114, commit `85d82e0d7c2dfd3e75d34f35b7ebbf41f45c9c4e`, release archive `linux-6.12.114.tar.xz` | Full Image/modules link; three physical boot-only snapshots reach diagnostic userspace; external modules not loaded by that experiment |
 | Linux device tree | The same Linux input plus the board patches below; `rockchip/rk3566-radxa-zero-3w-aic8800d80.dtb` | Six compiled-property tests pass; five candidate property groups also pass against the radio boot's live DT; generic DT unchanged; schema and electrical timing remain unverified |
 | Radio driver | Radxa AIC tag `4.0+git20241119.06da8476-1`, commit `fc7cbdd1791416c2457fa27a59e508bf325c9c3f`; `src/SDIO/driver_fw/driver/aic8800` plus the patch series below | All three modules link; selected BSP/fdrv path without btlpm reached firmware readiness and successful HCI Reset in one diagnostic boot; since #10 the `aic8800` package builds BSP/fdrv into the shipping image; since #12 `S38radio` loads them at boot; AP, pairing and power-removal reconnection pass on the board; long-run stability is untested |
-| Radio firmware/configuration | Since #11: the four AIC8800D80 U02 v6.9.1.1 files from linux-firmware `20261019` under `LICENSE.aic`, plus `aic_userconfig_8800d80.txt` from the AIC commit above; see [Redistributable firmware baseline](#redistributable-firmware-baseline-2026-10-24). The six reference files under [Firmware observed loading](#firmware-observed-loading) are no longer shipped | One smoke-test boot of the Buildroot image: BT and Wi-Fi firmware uploads succeed and `wlan0` appears with AP mode; #12 boots also attach Bluetooth and run the AP |
+| Radio firmware/configuration | linux-firmware `20261124` supplies the four AIC8800D80 U02 v6.9.1.1 binaries, `aic_userconfig_8800d80.txt` and `LICENSE.aic`. See [Upstream SDIO configuration](#upstream-sdio-configuration). | The binary hashes match the [October baseline](#redistributable-firmware-baseline-2026-10-24). The new configuration has passed build and host tests. The October board tests used the previous table. |
 
 Use the source/archive hashes in [ARM64 compilation](#arm64-compilation-slice)
 and [Boot-chain build and packing](#boot-chain-build-and-packing), together with
@@ -74,7 +76,8 @@ Paths below are relative to `aa_wireless_dongle/`; apply each list in order.
 3. AIC: apply the SDIO portions of the pinned archive's `debian/patches/series`
    in listed order, then
    `board/radxa/zero3w/patches/aic8800/0001-Handle-monitor-callback-in-Linux-6.12.114.patch`
-   and `0002-Use-strict-RX-preallocation-prototypes.patch` in that directory.
+   followed by `0002-Use-strict-RX-preallocation-prototypes.patch` and
+   `0003-Read-linux-firmware-D80-SDIO-userconfig.patch` in that directory.
    Preserve the upstream packaging fixes; the raw imported SDK alone is not
    the checked source combination. Reproduction commands appear below.
 
@@ -112,13 +115,10 @@ The GPIO defaults now have mainline ownership/direction snapshots, without
 radio firmware or drivers. Electrical timing, wake IRQ/suspend support and
 slew-rate equivalence are not established. The controlled boot reduces
 feasibility risk; complete image assembly and acceptance belong to later tasks.
-Task #5 requires a source decision with evidence limits, not a completed dongle.
-Its remaining external blocker is the selected firmware's terms, tracked in
+Task #5 left the reference files' terms open in
 [radxa-pkg/aic8800#109](https://github.com/radxa-pkg/aic8800/issues/109).
-Resolve those terms and reconcile this decision with #5 before marking the ADR
-Accepted or releasing downstream prerequisites. If the answer prevents using
-these files, reopen the radio/firmware choice instead of treating this baseline
-as an unconditional release bill of materials.
+The October firmware change and January configuration change below supersede
+that selection for the Buildroot image.
 
 ## Physical diagnostic baseline: 2026-10-21
 
@@ -772,6 +772,9 @@ Bidirectional data transport waits for Wi-Fi in #12, and a real headunit is #13 
 
 ### Redistributable firmware baseline: 2026-10-24
 
+This section records the October image. The [January migration](#upstream-sdio-configuration)
+supersedes its configuration file and driver parser.
+
 On 2026-10-10, AIC engineers added AIC8800D80 U02 firmware to linux-firmware ([commit `8d279b94`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/commit/?id=8d279b943f1f55a9be0dfbe8df7329e4a233791f)) under `LICENSES/LICENSE.aic`. That license lets anyone copy and redistribute the unchanged firmware, including in installation media and images, for use on its intended hardware, and requires redistributed copies to keep the notice. Task [#11](https://github.com/morre95/MyWirelessAndroidAutoDongle/issues/11) replaces the six Radxa-packaged reference files with this release, explicitly changing the firmware baseline above. [radxa-pkg/aic8800#109](https://github.com/radxa-pkg/aic8800/issues/109) no longer blocks release.
 
 | File the BSP/fdrv load | Shipped source | SHA-256 |
@@ -828,12 +831,61 @@ Every stage stops on failure and logs what is missing. A Bluetooth failure leave
 
 The board mounts rootfs read-only, `/boot` read-only and `/persist` read-write. Two kernel messages need no action here: `dw-apb-uart … failed to request DMA` (the UART falls back to PIO and HCI traffic works) and the deferred `fd000000.usb` probe recorded in #9. Without a real headunit the phone ends each session about 10 s after the version exchange, and `aawgd` reconnects by itself. Details, log hashes and limits are in the [radio startup handoff](../handoffs/2026-10-24-radxa-radio-startup.md).
 
+### Upstream SDIO configuration
+
+On 2027-01-01 the `aic8800-firmware` package moved to linux-firmware
+[`20261124`](https://gitlab.com/kernel-firmware/linux-firmware/-/blob/20261124/WHENCE).
+[AIC's November submission](https://gitlab.com/kernel-firmware/linux-firmware/-/commit/9aaaf33adb15bf379f002eaf748fefc5cb67ef61)
+includes the D80 SDIO configuration under
+[`LICENSE.aic`](https://gitlab.com/kernel-firmware/linux-firmware/-/blob/20261124/LICENSES/LICENSE.aic).
+This follows [Radxa's recommendation](https://github.com/radxa-pkg/aic8800/issues/109#issuecomment-8246333146)
+to obtain files directly from upstream. The [USB permission](https://github.com/radxa-pkg/aic8800/issues/109#issuecomment-8262531678)
+applies only to USB files.
+
+The package installs all six files unchanged in the same SDIO directory.
+The four binaries and license retain their October hashes. The new
+[`aic_userconfig_8800d80.txt`](https://gitlab.com/kernel-firmware/linux-firmware/-/blob/20261124/aic/aic8800d80/aic_userconfig_8800d80.txt)
+has SHA-256 `4dace88ec62c6c6565a84e22c899c61d639f3401fa365e379ce53782d74fdfcc`.
+The driver package keeps Radxa commit `fc7cbdd` and no longer installs its
+configuration. Local revision `-r1` forces a fresh driver build in existing
+Buildroot output directories.
+
+The previous parser concatenated the digits of all five regional values.
+Patch 0003 reads the last column, `UNSET`, because `S38radio` loads the driver
+before hostapd supplies the country. This column is the minimum for all 64
+rates in this release. It stays selected after startup. Kernel regulatory
+rules still apply through `custregd=0`. A missing file, an incomplete power
+table or an invalid column count stops D80 initialization.
+
+The new table enables per-band loss. The driver subtracts it once when
+building the firmware request and preserves the four unused `0x80` slots.
+The following ranges are driver requests in dBm. Actual RF output is unmeasured.
+
+| Band | Rates | October request | Upstream loss | New request |
+| --- | ---: | ---: | ---: | ---: |
+| 2.4 GHz | 34 | 13–18 | 2 | 11–13 |
+| 5 GHz | 30 | 12–18 | 5 | 7–13 |
+
+`tests/radxa_userconfig_test.py` compiles the patched parser and firmware
+request code on the host. It checks every rate, the unused slots, the
+reported maximum and rejection of malformed input. Run it alongside
+`tests/radxa_wireless_firmware_test.py` and `tests/radxa_wireless_driver_test.py`
+after building the image and running `make legal-info`.
+
+Before release, boot the new image on V1.12M. Check `iw reg get` for the
+configured country and `iw dev wlan0 info` for the channel 36 AP and a
+reported maximum of 13 dBm. Repeat pairing, cold starts, reconnection and
+a sustained Android Auto session with the phone in its usual position.
+The [October acceptance record](../hardware-validation/radxa-zero3w.md)
+applies to the previous table. Recheck range and audio continuity at the
+lower power settings.
+
 ## Consequences and next evidence
 
 - Use the selected engineering baseline and patch order above for subsequent integration. Task #5 is closed with firmware terms recorded as unresolved; task #11 resolved them and task #12 delivered mainline BlueZ adapter registration and pairing. Dependent tasks retain their prerequisites.
 - PCB/radio identification, source/link compatibility, packing, compiled-DT checks and the three boot-only mainline snapshots support the engineering choice. Radio operation and a complete Buildroot runtime remain unverified.
-- Firmware redistribution is settled by the linux-firmware baseline from #11 (`LICENSE.aic`); the six Radxa-packaged reference files are not shipped. Promoting this ADR to Accepted is now the owner's decision.
-- One Buildroot image now boots to AP, pairing and accessory transport on the board (#12). Car power, a real headunit, repeated cold starts and connection reliability remain physical acceptance checks in subsequent tasks.
+- The image now gets both firmware and configuration from linux-firmware under `LICENSE.aic`. Promoting this ADR to Accepted remains the owner's decision.
+- The October release passed the [in-car checks](../hardware-validation/radxa-zero3w.md). Repeat them for the lower transmit-power settings before releasing the updated image.
 - Drop board patch `0006` once the pinned kernel contains upstream `5bd0dec150f5`.
 - Do not publish a supported image or close hardware criteria based on this source investigation.
 
