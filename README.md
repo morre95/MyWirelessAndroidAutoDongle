@@ -70,6 +70,33 @@ waiting for the head unit, steady light indicates traffic forwarded both
 ways and a fast blink signals an error or session end. The daemon skips
 LEDs with an active kernel trigger. A steady light does not verify playback.
 
+### Connection experiments
+
+The [stage 2 test images](docs/hardware-validation/stage2.md) keep both
+experiments off. Change one option in `WirelessAA/aawgd.conf` at a time
+and reboot. Set both to `0` and remove any `AAWG_NEXT_PHONE` entry to return
+to the default selection and USB waiting behaviour. Keep the
+[stage 1 images](docs/hardware-validation/stage1.md) for audio comparisons.
+
+- `AAWG_PHONE_POLICY=1` rotates outgoing attempts among paired phones and
+  prioritizes the most recent successful phone. The dongle stores up to
+  16 Bluetooth addresses locally in `/persist/aawg-phones` after sustained
+  two-way traffic. Turning the option off leaves that file in place.
+  `AAWG_NEXT_PHONE` gives one paired address first priority per daemon
+  start. Remove the entry after testing to avoid repeating the preference.
+- `AAWG_USB_RETRY=1` waits for accessory configuration and allows one
+  extra attempt on timeout when the phone connected first. USB-first
+  keeps its unlimited initial wait for the head unit.
+
+### Local reports
+
+Run `aawgd-diagnostics --report` on the board to obtain a small JSON
+snapshot. Open it with the [offline viewer](tools/admin/index.html).
+See the [report format and incident controls](docs/admin-api.md) for
+retention and fields. The [Flutter test app](apps/dongle_admin/README.md)
+loads synthetic examples. Neither feature starts an HTTP service on the
+dongle.
+
 ## Troubleshoot
 
 ### Common issues

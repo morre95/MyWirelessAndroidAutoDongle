@@ -1,6 +1,6 @@
 # Utvecklingsplan för Android Auto-dongeln
 
-**Förslag för granskning · 1 januari 2027 · Utgångspunkt `437227a`**
+**Utvecklingsplan · 1 januari 2027 · Utgångspunkt `437227a`**
 
 Första målet är att kunna spela musik via dongeln vid skrivbordet, markera när ljudet hackar och avgöra om ändrad Wi-Fi-prioritet hjälper. Samma mätningar ska senare kunna visas i webbläsaren och i en frivillig Android-app byggd med Flutter.
 
@@ -13,6 +13,15 @@ Första målet är att kunna spela musik via dongeln vid skrivbordet, markera n�
 | [5. Mobilapp och tillval](#etapp-5) | Administrera dongeln från mobilen och fatta separata beslut om specialfunktioner. | 17–19, 21–24 |
 
 Vi skriver egen kod i projektet. [aa-proxy-rs vid 8fc0b9e](https://github.com/aa-proxy/aa-proxy-rs/tree/8fc0b9e73753bcf9ee63bdebbb46ed24e29f6291) ger idéer till beteenden och testfall. Vi behåller C++-programmet [aawgd](../aa_wireless_dongle/package/aawg/src/), Buildroot och [gränsen mellan gemensam kod och kortspecifik konfiguration](../docs/adding-a-board.md). Android Auto ska fungera utan app, konto eller internetanslutning till en administrationstjänst. Bryggan för vidare innehållet oförändrat.
+
+## Genomförande
+
+| Spår | Genomfört lokalt | Återstår före godkännande |
+| --- | --- | --- |
+| [Etapp 1](../docs/hardware-validation/stage1.md) | Separata testbilder för Pi Zero 2 W och Radxa ZERO 3W, diagnos, ljudprotokoll och verktyg för DHU. | Kör bänkprov och ljudjämförelse 1.9 på de ursprungliga bilderna. |
+| [Telefonval och USB 2.1–2.4](../docs/hardware-validation/stage2.md) | Kod och automatiska tester i en separat testversion. Båda försöken är avstängda från början. | Efter 1.9 provar vi ett val i taget med två telefoner och båda korten. 2.5 och 2.6 väntar på mätresultat. |
+| [Rapport 3.1–3.2](../docs/admin-api.md) | Lokal rapport, frivillig incidentlagring, delade testfall och en fristående webbvisare. | Kontrollera verkliga loggar och resursåtgång. Ägarregistrering och tjänst för administration återstår. |
+| [Nätprov 3.3 och prototyp 5.1](../apps/dongle_admin/README.md) | Flutter visar simulerade data. En lokal testserver kan köras på utvecklingsdatorn. | Mät lokal åtkomst från riktiga Android-telefoner. Koppling till en riktig dongel kräver 3.4 och 3.5. |
 
 ## Arbetsordning
 
