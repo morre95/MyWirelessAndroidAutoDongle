@@ -59,7 +59,9 @@ Once the image is installed on the SD card, you can see the SD card as `Wireless
 
 Edit the `aawgd.conf` file inside the `WirelessAA` drive using a text editor to update the configurations. The file contains the possible configuration options with their explanations.
 
-The Radxa ZERO 3W runs its Wi-Fi access point on 5 GHz (channel 36); the Raspberry Pi boards use 2.4 GHz. Set `AAWG_COUNTRY_CODE` to the country you drive in.
+The Zero W and Zero 2 W images default to channel 6 on 2.4 GHz. The Pi 3 A+,
+Pi 4, Pi 5 and Radxa ZERO 3W images request channel 36 on 5 GHz. Set
+`AAWG_COUNTRY_CODE` to the country you drive in and check the active channel.
 
 
 ## Troubleshoot
@@ -68,8 +70,9 @@ The Radxa ZERO 3W runs its Wi-Fi access point on 5 GHz (channel 36); the Raspber
 
 #### Music or audiobook playback stutters
 
-See [the audio troubleshooting guide](AUDIO-TROUBLESHOOTING.md) for a reversible
-TCP buffering comparison and instructions for collecting Wi-Fi/USB diagnostics.
+See [the audio troubleshooting guide](AUDIO-TROUBLESHOOTING.md) for separate
+Wi-Fi priority and TCP buffering experiments. The [Linux test bench](tools/dhu/README.md)
+can launch Desktop Head Unit and record audible glitches.
 
 #### Bluetooth and Wifi seems connected, but the phone stuck at "Looking for Android Auto"
 The most common issue behind this is either bad USB cable or use of wrong USB port on the device. Make sure:

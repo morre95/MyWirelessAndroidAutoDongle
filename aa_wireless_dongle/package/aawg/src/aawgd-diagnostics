@@ -1,6 +1,27 @@
 #!/bin/sh
 # Read-only snapshot. Redirect stdout to a file on your computer via SSH.
 
+if [ "$1" = "--audio" ]; then
+    printf '=== Audio snapshot, uptime seconds ===\n'
+    cut -d ' ' -f 1 /proc/uptime
+    if [ -r /var/run/hostapd.conf ]; then
+        grep -E '^(hw_mode|channel|country_code|wmm_enabled)=' /var/run/hostapd.conf
+    fi
+    if command -v iw >/dev/null 2>&1; then
+        iw dev wlan0 info | grep -E '^[[:space:]]*(channel |txpower )'
+        iw dev wlan0 station dump | awk '
+            /^Station / { print "station", ++n }
+            /^[[:space:]]*(tx retries|tx failed|tx packets|rx packets|signal|WMM\/WME):/ { print }
+            END { if (!n) print "station counters unavailable" }'
+    else
+        printf 'iw unavailable\n'
+    fi
+    # Match the daemon tag as well as the message and strip host names.
+    # Socket priority and WMM capability alone cannot establish the TX queue.
+    sed -nr 's/^.*aawgd(\[[0-9]+\])?: ((Connection attempt=|Proxy (priority:|settings:|stats |TCP:|stall )).*)$/\2/p' /var/log/messages
+    exit 0
+fi
+
 printf '=== System ===\n'
 date
 uname -a

@@ -9,10 +9,33 @@
 #include <sys/socket.h>
 
 #include "common.h"
+#include "connection.h"
 
 inline int setProxyTcpNoDelay(int fd, bool enabled) {
     const int value = enabled ? 1 : 0;
     return setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, sizeof(value));
+}
+
+// Only the accepted socket towards the phone. The driver can reclassify
+// packets afterwards, so never report getsockopt as an observed WMM queue.
+inline void applyWifiPriority(int fd, const std::string& value) {
+    const int saved_errno = errno;
+    const char* requested = value == "5" ? "5" : value == "off" ? "off" : "invalid";
+    const int priority = 5;
+    int set_error = 0;
+    if (value == "5" && setsockopt(fd, SOL_SOCKET, SO_PRIORITY, &priority, sizeof(priority)) < 0)
+        set_error = errno;
+
+    int actual = 0;
+    socklen_t length = sizeof(actual);
+    const int read_error = getsockopt(fd, SOL_SOCKET, SO_PRIORITY, &actual, &length) < 0 ? errno : 0;
+    const auto stamp = Connection::instance().stamp();
+    Logger::instance()->info(
+        "Proxy priority: requested=%s socket=%s queue=unknown set_errno=%d read_errno=%d "
+        "attempt=%u elapsed_ms=%lld\n", requested,
+        read_error ? "unknown" : std::to_string(actual).c_str(), set_error, read_error,
+        stamp.id, stamp.ms);
+    errno = saved_errno;
 }
 
 // Owned by one forwarding thread. Read times include normal idle time and are
@@ -45,22 +68,25 @@ public:
 
         // Diagnostics must not replace the errno from a failed read/write.
         const int saved_errno = errno;
+        const auto stamp = Connection::instance().stamp();
         Logger::instance()->info(
             "Proxy stats %s%s: window_ms=%lld read_calls=%llu read_bytes=%llu "
             "read_wait_max_us=%lld read_wait_ge20ms=%llu "
-            "write_calls=%llu write_bytes=%llu write_max_us=%lld write_ge20ms=%llu\n",
+            "write_calls=%llu write_bytes=%llu write_max_us=%lld write_ge20ms=%llu "
+            "attempt=%u elapsed_ms=%lld\n",
             direction, final ? " final" : "",
             static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(now - last_report).count()),
             read_stats.calls, read_stats.bytes, read_stats.max_us, read_stats.slow,
-            write_stats.calls, write_stats.bytes, write_stats.max_us, write_stats.slow);
+            write_stats.calls, write_stats.bytes, write_stats.max_us, write_stats.slow,
+            stamp.id, stamp.ms);
 
         if (tcp_fd >= 0) {
             struct tcp_info info = {};
             socklen_t length = sizeof(info);
             if (getsockopt(tcp_fd, IPPROTO_TCP, TCP_INFO, &info, &length) == 0) {
                 Logger::instance()->info(
-                    "Proxy TCP: rtt_us=%u unacked=%u pi_retrans_total=%u\n",
-                    info.tcpi_rtt, info.tcpi_unacked, info.tcpi_total_retrans);
+                    "Proxy TCP: rtt_us=%u unacked=%u pi_retrans_total=%u attempt=%u elapsed_ms=%lld\n",
+                    info.tcpi_rtt, info.tcpi_unacked, info.tcpi_total_retrans, stamp.id, stamp.ms);
             }
         }
 

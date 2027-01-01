@@ -258,6 +258,7 @@ void AAWProxy::handleClient(int server_sock) {
 
     Connection::instance().event(Connection::Step::Tcp);
     Logger::instance()->info("Tcp server accepted connection\n");
+    applyWifiPriority(m_tcp_fd, Config::instance()->getWifiPriority());
 
     // Send small headunit responses promptly. This only affects Pi->phone
     // traffic; the phone controls the options on its own sending socket.

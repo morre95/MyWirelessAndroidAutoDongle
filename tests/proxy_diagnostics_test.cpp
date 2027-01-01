@@ -54,6 +54,28 @@ int main() {
     }
     assert(setProxyTcpNoDelay(-1, true) == -1);
 
+    // Off (including a missing setting) must preserve any existing priority.
+    int priority = 2;
+    socklen_t size = sizeof(priority);
+    assert(setsockopt(proxy, SOL_SOCKET, SO_PRIORITY, &priority, size) == 0);
+    for (const char* value : {"off", "", "5x", "-1", "99", "secret"}) {
+        applyWifiPriority(proxy, value);
+        assert(getsockopt(proxy, SOL_SOCKET, SO_PRIORITY, &priority, &size) == 0);
+        assert(priority == 2);
+        assert(messages.back().find("secret") == std::string::npos);
+    }
+    applyWifiPriority(proxy, "5");
+    assert(getsockopt(proxy, SOL_SOCKET, SO_PRIORITY, &priority, &size) == 0);
+    assert(priority == 5);
+    assert(messages.back().find("requested=5 socket=5") != std::string::npos);
+    assert(messages.back().find("queue=unknown") != std::string::npos);
+    applyWifiPriority(-1, "5");
+    assert(messages.back().find("set_errno=") != std::string::npos);
+    assert(messages.back().find("socket=unknown") != std::string::npos);
+    messages.clear();
+    Connection::instance().begin(ConnectionStrategy::PHONE_FIRST);
+    messages.clear();
+
     // Check aggregation, the five-second rate limit, final flushing and errno.
     using Clock = ProxyDiagnostics::Clock;
     using namespace std::chrono_literals;
@@ -70,6 +92,7 @@ int main() {
     assert(messages[0].find("read_calls=1 read_bytes=1234") != std::string::npos);
     assert(messages[0].find("read_wait_ge20ms=1") != std::string::npos);
     assert(messages[0].find("write_ge20ms=1") != std::string::npos);
+    assert(messages[0].find("attempt=1 elapsed_ms=") != std::string::npos);
     assert(messages[1].find("Proxy TCP: rtt_us=") != std::string::npos);
     diagnostics.report(false, start + 10s);
     assert(messages.size() == 2);

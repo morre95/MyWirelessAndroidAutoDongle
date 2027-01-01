@@ -96,6 +96,10 @@ bool Config::getTcpNoDelay() {
 bool Config::getProxyDiagnostics() {
     return getenv("AAWG_PROXY_DIAGNOSTICS", 0) != 0;
 }
+
+std::string Config::getWifiPriority() {
+    return getenv("AAWG_WIFI_PRIORITY", "off");
+}
 #pragma endregion Config
 
 #pragma region Logger

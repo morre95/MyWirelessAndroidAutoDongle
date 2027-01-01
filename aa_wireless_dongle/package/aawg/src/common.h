@@ -31,6 +31,7 @@ public:
     ConnectionStrategy getConnectionStrategy();
     bool getTcpNoDelay();
     bool getProxyDiagnostics();
+    std::string getWifiPriority();
 
     std::string getUniqueSuffix();
 private:

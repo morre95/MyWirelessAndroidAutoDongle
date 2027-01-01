@@ -26,7 +26,9 @@ public:
         start = Clock::now();
         stopped = tcp = toCar = toPhone = false;
         state = mode == ConnectionStrategy::USB_FIRST ? Light::Car : Light::Phone;
-        log("begin", static_cast<int>(mode));
+        const auto bootMs = std::chrono::duration_cast<std::chrono::milliseconds>(start.time_since_epoch());
+        Logger::instance()->info("Connection attempt=%u elapsed_ms=0 step=begin code=%d boot_ms=%lld\n",
+                                 id, static_cast<int>(mode), static_cast<long long>(bootMs.count()));
     }
 
     void event(Step step, unsigned expected = 0, int code = 0) {
