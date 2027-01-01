@@ -1,5 +1,7 @@
 # Implementation plan: Radxa ZERO 3W support
 
+> **Separate proposal for review** · [Etapp 1–5 för dongeln](dongle-roadmap.md) covers the desktop test bench, Wi-Fi audio experiments, connection handling, administration, updates and the Flutter app. The approvals below apply only to Radxa support. The proposal uses local planning IDs pending publication in GitHub Issues.
+
 **Status:** Approved by the owner on 2026-10-14 (Phase 2: Plan).
 **Plan approval:** Owner confirmed: "ja jag godkänner planen".
 **Task breakdown:** Approved by the owner on 2026-10-14: "ja jag godkänner uppgiftslistan".
