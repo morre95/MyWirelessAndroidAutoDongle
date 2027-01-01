@@ -37,15 +37,23 @@ int main(void) {
 
     while (true) {
         Connection::instance().begin(connectionStrategy);
+        BluetoothHandler::instance().beginPhoneAttempt(Connection::instance().stamp().id);
         Logger::instance()->info("Connection Strategy: %d\n", connectionStrategy);
 
         // Per connection setup and processing
         if (connectionStrategy == ConnectionStrategy::USB_FIRST) {
             Logger::instance()->info("Waiting for the accessory to connect first\n");
-            UsbManager::instance().enableDefaultAndWaitForAccessory();
+            if (!UsbManager::instance().enableDefaultAndWaitForAccessory()) {
+                BluetoothHandler::instance().stopConnectWithRetry();
+                Connection::instance().event(Connection::Step::Stopped);
+                UsbManager::instance().disableGadget();
+                sleep(2);
+                continue;
+            }
         }
 
-        AAWProxy proxy(Config::instance()->getProxyDiagnostics());
+        AAWProxy proxy(Config::instance()->getProxyDiagnostics(),
+                       BluetoothHandler::instance().phonePolicyEnabled());
         std::optional<std::thread> proxyThread = proxy.startServer(Config::instance()->getWifiInfo().port);
 
         if (!proxyThread) {

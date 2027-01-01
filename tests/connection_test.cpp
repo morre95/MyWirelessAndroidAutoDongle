@@ -52,6 +52,8 @@ int main() {
         assert(log.light() == Light::Phone);
         log.event(Step::Tcp);
         assert(log.light() == Light::Car);
+        log.event(Step::WifiTruncated, attempt);
+        assert(lines.back().find("step=wifi_closed_after_tcp") != std::string::npos);
         log.event(Step::AccessoryOpen);
         log.event(Step::ToCar);
         log.event(Step::ToCar);
@@ -66,8 +68,25 @@ int main() {
         log.event(Step::WifiUnknown, attempt);
         assert(lines.size() == count);
     }
+    log.begin(ConnectionStrategy::PHONE_FIRST);
+    for (const auto step : {Step::UsbStartTimeout, Step::UsbRetry, Step::AccessoryConfigured,
+                            Step::UsbConfigTimeout, Step::UsbDisconnected}) {
+        log.event(step, 3);  // late event from the previous attempt
+        assert(lines.back().find("step=begin") != std::string::npos);
+    }
+    log.event(Step::AccessoryConfigured);
+    assert(lines.back().find("step=usb_configured") != std::string::npos);
+    log.event(Step::UsbConfigTimeout);
+    assert(lines.back().find("step=usb_config_timeout") != std::string::npos);
+    log.event(Step::UsbRetry);
+    assert(lines.back().find("step=usb_retry") != std::string::npos);
+    log.event(Step::UsbStartTimeout);
+    assert(lines.back().find("step=usb_start_timeout") != std::string::npos);
+    log.event(Step::UsbDisconnected);
+    assert(lines.back().find("step=usb_disconnected") != std::string::npos);
+    log.event(Step::Stopped);
     assert(lines.front().find("attempt=1 elapsed_ms=") != std::string::npos);
-    assert(lines.back().find("attempt=3 ") != std::string::npos);
+    assert(lines.back().find("attempt=4 ") != std::string::npos);
     assert(lines.back().find("step=stopped") != std::string::npos);
     puts("Connection timeline tests passed");
 }

@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "bluetoothCommon.h"
+#include "phonePolicy.h"
 
 class BluezAdapterProxy;
 class AAWirelessProfile;
@@ -24,6 +25,11 @@ public:
 
     std::optional<std::thread> connectWithRetry();
     void stopConnectWithRetry();
+    bool phonePolicyEnabled() const { return bool(m_phonePolicy); }
+    void beginPhoneAttempt(unsigned attempt);
+    void confirmPhone(unsigned attempt);
+    void phoneProfileConnected(const std::string& path, int fd);
+    void phoneProfileDisconnected(const std::string& path);
 
 private:
     BluetoothHandler() {};
@@ -37,6 +43,8 @@ private:
     void setPairable(bool pairable);
     void exportProfiles();
     void connectDevice();
+    void requestPhone();
+    void phoneRetryLoop();
 
     void startAdvertising();
     void stopAdvertising();
@@ -57,4 +65,6 @@ private:
     std::shared_ptr<BLEAdvertisement> m_leAdvertisement;
 
     std::string m_adapterAlias;
+    std::string m_adapterPath;
+    std::unique_ptr<PhonePolicy> m_phonePolicy;
 };

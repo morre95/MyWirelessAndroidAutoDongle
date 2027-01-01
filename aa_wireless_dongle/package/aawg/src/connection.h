@@ -12,7 +12,8 @@ public:
     enum class Step {
         Bluetooth, WifiInfo, WifiStart, WifiConnected, WifiRejected, WifiUnknown,
         WifiMalformed, WifiTimeout, WifiTruncated, WifiIoError, Tcp, AccessoryStart,
-        AccessoryOpen, ToCar, ToPhone, Stopped
+        AccessoryConfigured, UsbStartTimeout, UsbConfigTimeout, UsbDisconnected,
+        UsbRetry, AccessoryOpen, ToCar, ToPhone, Stopped
     };
     struct Stamp { unsigned id; long long ms; };
     static Connection& instance() {
@@ -47,13 +48,22 @@ public:
             case Step::WifiUnknown: name = "wifi_unknown"; break;
             case Step::WifiMalformed: name = "wifi_malformed"; break;
             case Step::WifiTimeout: name = "wifi_timeout"; break;
-            case Step::WifiTruncated: name = "wifi_truncated"; break;
+            case Step::WifiTruncated:
+                // The retry worker can close RFCOMM while a final status is
+                // pending. After TCP, that close alone is no Wi-Fi failure.
+                name = tcp ? "wifi_closed_after_tcp" : "wifi_truncated";
+                break;
             case Step::WifiIoError: name = "wifi_io_error"; break;
             case Step::Tcp: tcp = true; state = Light::Car; name = "tcp_accepted"; break;
             case Step::AccessoryStart:
                 if (!tcp) state = Light::Phone;
                 name = "usb_start";
                 break;
+            case Step::AccessoryConfigured: name = "usb_configured"; break;
+            case Step::UsbStartTimeout: name = "usb_start_timeout"; break;
+            case Step::UsbConfigTimeout: name = "usb_config_timeout"; break;
+            case Step::UsbDisconnected: name = "usb_disconnected"; break;
+            case Step::UsbRetry: name = "usb_retry"; break;
             case Step::AccessoryOpen: name = "accessory_open"; break;
             case Step::ToPhone: toPhone = true; name = "first_usb_to_tcp"; break;
             case Step::ToCar: toCar = true; name = "first_tcp_to_usb"; break;

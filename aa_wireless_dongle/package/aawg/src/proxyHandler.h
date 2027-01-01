@@ -8,10 +8,11 @@
 #include <thread>
 #include <pthread.h>
 #include "pendingIo.h"
+#include "sessionTraffic.h"
 
 class AAWProxy {
 public:
-    explicit AAWProxy(bool diagnostics) : m_diagnostics(diagnostics),
+    AAWProxy(bool diagnostics, bool phonePolicy) : m_diagnostics(diagnostics), m_phone_policy(phonePolicy),
         m_partial_frame(diagnostics), m_tcp_write(diagnostics), m_usb_write(diagnostics) {}
     AAWProxy(const AAWProxy&) = delete;
     AAWProxy& operator=(const AAWProxy&) = delete;
@@ -38,6 +39,8 @@ private:
     int m_usb_fd = -1;
     int m_tcp_fd = -1;
     const bool m_diagnostics;
+    const bool m_phone_policy;
+    SessionTraffic m_traffic;
     PendingIo m_partial_frame, m_tcp_write, m_usb_write;
 
     // Forwarding threads that are still running, so they can be interrupted.

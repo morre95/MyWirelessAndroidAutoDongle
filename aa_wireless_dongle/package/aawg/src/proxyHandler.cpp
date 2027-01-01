@@ -205,6 +205,10 @@ void AAWProxy::forward(ProxyDirection direction, std::atomic<bool>& should_exit)
         ssize_t wlen = writeFully(write_fd, buffer.data(), len, should_exit, pending);
         const int write_errno = errno;
         diagnostics.writeCompleted(write_start, wlen);
+        if (m_phone_policy && wlen > 0) {
+            if (direction == ProxyDirection::TCP_to_USB) m_traffic.toCar();
+            else m_traffic.toPhone();
+        }
         if (!forwarded && wlen > 0) {
             Connection::instance().event(direction == ProxyDirection::TCP_to_USB ?
                 Connection::Step::ToCar : Connection::Step::ToPhone);
@@ -282,7 +286,7 @@ void AAWProxy::handleClient(int server_sock) {
     BluetoothHandler::instance().stopConnectWithRetry();
 
     if (Config::instance()->getConnectionStrategy() != ConnectionStrategy::USB_FIRST) {
-        if (!UsbManager::instance().enableDefaultAndWaitForAccessory(std::chrono::seconds(30))) {
+        if (!UsbManager::instance().enableDefaultAndWaitForAccessory(std::chrono::seconds(30), m_tcp_fd)) {
             return;
         }
     }
@@ -330,7 +334,8 @@ void AAWProxy::handleClient(int server_sock) {
 
     // Sample from this otherwise idle thread, even while both workers are
     // blocked. Only the existing error/timeout path can cancel forwarding.
-    if (m_diagnostics) {
+    if (m_diagnostics || m_phone_policy) {
+        const unsigned attempt = Connection::instance().stamp().id;
         auto report = [](PendingIo& pending, const char* direction, const char* operation) {
             if (auto age = pending.stalledFor()) {
                 const auto stamp = Connection::instance().stamp();
@@ -343,9 +348,15 @@ void AAWProxy::handleClient(int server_sock) {
         while (!m_forwarding_threads_changed.wait_for(lock, std::chrono::seconds(1),
                                                      [&] { return should_exit.load(); })) {
             lock.unlock();
-            report(m_partial_frame, "TCP->USB", "partial_frame");
-            report(m_usb_write, "TCP->USB", "write");
-            report(m_tcp_write, "USB->TCP", "write");
+            if (m_diagnostics) {
+                report(m_partial_frame, "TCP->USB", "partial_frame");
+                report(m_usb_write, "TCP->USB", "write");
+                report(m_tcp_write, "USB->TCP", "write");
+            }
+            if (m_phone_policy && m_traffic.sample() && !should_exit) {
+                BluetoothHandler::instance().confirmPhone(attempt);
+                if (!m_diagnostics) break;
+            }
             lock.lock();
         }
     }

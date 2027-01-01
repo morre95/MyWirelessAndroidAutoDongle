@@ -4,6 +4,7 @@
 #include "bluetoothHandler.h"
 #include "bluetoothProfiles.h"
 #include "bluetoothAdvertisement.h"
+#include "wirelessLauncher.h"
 
 static constexpr const char* ADAPTER_ALIAS_PREFIX = "WirelessAADongle-";
 static constexpr const char* ADAPTER_ALIAS_DONGLE_PREFIX = "AndroidAuto-Dongle-";
@@ -88,6 +89,7 @@ void BluetoothHandler::initAdapter() {
         Logger::instance()->info("Did not find any bluetooth adapters\n");
     }
     else {
+        m_adapterPath = adapter_path;
         m_adapter = BluezAdapterProxy::create(m_connection, adapter_path);
         m_adapter->alias->set_value(m_adapterAlias);
         Logger::instance()->info("Bluetooth adapter alias: %s\n", m_adapterAlias.c_str());
@@ -224,10 +226,90 @@ void BluetoothHandler::connectDevice() {
     }
 }
 
+void BluetoothHandler::beginPhoneAttempt(unsigned attempt) {
+    if (m_phonePolicy) m_phonePolicy->begin(attempt);
+}
+
+void BluetoothHandler::confirmPhone(unsigned attempt) {
+    if (m_phonePolicy && !m_phonePolicy->confirm(attempt))
+        Logger::instance()->info("Could not save phone selection history\n");
+}
+
+void BluetoothHandler::phoneProfileConnected(const std::string& path, int fd) {
+    // dbus-cxx duplicates the message's fd for this callback. The retry
+    // worker assumes ownership only if this profile wins the handoff.
+    const auto phone = phoneAddressFromPath(path, m_adapterPath);
+    if (!m_phonePolicy->incoming(Connection::instance().stamp().id, phone, fd)) close(fd);
+}
+
+void BluetoothHandler::phoneProfileDisconnected(const std::string& path) {
+    m_phonePolicy->disconnect(phoneAddressFromPath(path, m_adapterPath));
+}
+
+void BluetoothHandler::requestPhone() {
+    const auto query = DBus::CallMessage::create(BLUEZ_BUS_NAME, BLUEZ_ROOT_OBJECT_PATH,
+                                                "org.freedesktop.DBus.ObjectManager", "GetManagedObjects");
+    // A restart of bluetoothd should not block an incoming profile for the
+    // default D-Bus timeout. Check for an incoming winner again after lookup.
+    const auto reply = m_connection->send_with_reply_blocking(query, 1000);
+    DBus::ManagedObjects objects;
+    if (reply) *reply >> objects;
+    std::vector<std::string> paired;
+    std::map<std::string, std::string> paths;
+    for (const auto& [path, interfaces] : objects) {
+        auto device = interfaces.find(INTERFACE_BLUEZ_DEVICE);
+        if (device == interfaces.end()) continue;
+        const auto& props = device->second;
+        const auto flag = [&](const char* key) {
+            auto it = props.find(key);
+            return it != props.end() && it->second.type() == DBus::DataType::BOOLEAN && it->second.to_bool();
+        };
+        if (!flag("Paired") || flag("Blocked")) continue;
+        auto phone = phoneAddressFromPath(path, m_adapterPath);
+        if (!phone.empty()) {
+            paired.push_back(phone);
+            paths[phone] = path;
+        }
+    }
+
+    m_phonePolicy->request(paired, [&](const std::string& choice) {
+        const bool dongle = Config::instance()->getConnectionStrategy() == ConnectionStrategy::DONGLE_MODE;
+        auto call = DBus::CallMessage::create(BLUEZ_BUS_NAME, paths.at(choice), INTERFACE_BLUEZ_DEVICE,
+                                              "ConnectProfile");
+        *call << std::string(dongle ? "" : HSP_AG_UUID);
+        // A successful ConnectProfile is not proof of an AA session. Let a
+        // real NewConnection or TCP connection interrupt the wait instead.
+        call->set_no_reply();
+        m_connection->send(call);
+    });
+}
+
+void BluetoothHandler::phoneRetryLoop() {
+    for (;;) {
+        const auto next = m_phonePolicy->wait();
+        if (next.task == PhonePolicy::Task::Stop) return;
+        if (next.task == PhonePolicy::Task::Launch) {
+            AAWirelessLauncher(next.fd).launch();
+            m_phonePolicy->finish();
+            continue;
+        }
+        try {
+            requestPhone();
+        } catch (const DBus::Error&) {
+            Logger::instance()->info("Bluetooth search failed, will retry\n");
+            m_phonePolicy->request({}, [](const auto&) {});
+        }
+    }
+}
+
 void BluetoothHandler::retryConnectLoop(std::shared_ptr<std::promise<void>> stopPromise) {
     bool should_exit = false;
     std::future<void> connectWithRetryFuture = stopPromise->get_future();
 
+    if (m_phonePolicy) {
+        phoneRetryLoop();
+        should_exit = true;
+    }
     while (!should_exit) {
         // D-Bus calls throw on error replies (e.g. bluetoothd restarting). An
         // exception escaping this thread would terminate the daemon.
@@ -263,6 +345,11 @@ void BluetoothHandler::init() {
     // DBus::set_logging_function( DBus::log_std_err );
     // DBus::set_log_level( SL_TRACE );
 
+    const char* policy = std::getenv("AAWG_PHONE_POLICY");
+    if (policy && std::string(policy) == "1") {
+        const char* next = std::getenv("AAWG_NEXT_PHONE");
+        m_phonePolicy = std::make_unique<PhonePolicy>("/persist/aawg-phones", next ? next : "");
+    }
     m_dispatcher = DBus::StandaloneDispatcher::create();
     m_connection = m_dispatcher->create_connection( DBus::BusType::SYSTEM );
 
@@ -302,6 +389,7 @@ std::optional<std::thread> BluetoothHandler::connectWithRetry() {
 }
 
 void BluetoothHandler::stopConnectWithRetry() {
+    if (m_phonePolicy) m_phonePolicy->freeze();
     std::shared_ptr<std::promise<void>> stopPromise;
     {
         std::lock_guard<std::mutex> lock(connectWithRetryMutex);

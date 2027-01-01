@@ -1,4 +1,5 @@
 #include "bluetoothProfiles.h"
+#include "bluetoothHandler.h"
 #include "wirelessLauncher.h"
 
 static constexpr const char* INTERFACE_BLUEZ_PROFILE = "org.bluez.Profile1";
@@ -17,6 +18,10 @@ void AAWirelessProfile::Release() {
 }
 
 void AAWirelessProfile::NewConnection(DBus::Path path, std::shared_ptr<DBus::FileDescriptor> fd, DBus::Properties fdProperties) {
+    if (BluetoothHandler::instance().phonePolicyEnabled()) {
+        BluetoothHandler::instance().phoneProfileConnected(path, fd->descriptor());
+        return;
+    }
     Logger::instance()->info("AA Wireless NewConnection\n");
     Logger::instance()->info("Path: %s, fd: %d\n", path.c_str(), fd->descriptor());
 
@@ -24,6 +29,10 @@ void AAWirelessProfile::NewConnection(DBus::Path path, std::shared_ptr<DBus::Fil
 }
 
 void AAWirelessProfile::RequestDisconnection(DBus::Path path) {
+    if (BluetoothHandler::instance().phonePolicyEnabled()) {
+        BluetoothHandler::instance().phoneProfileDisconnected(path);
+        return;
+    }
     Logger::instance()->info("AA Wireless RequestDisconnection\n");
     Logger::instance()->info("Path: %s\n", path.c_str());
 }
