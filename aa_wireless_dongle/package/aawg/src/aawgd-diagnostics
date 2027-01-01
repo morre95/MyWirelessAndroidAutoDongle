@@ -1,5 +1,34 @@
 #!/bin/sh
-# Read-only snapshot. Redirect stdout to a file on your computer via SSH.
+# Only --save-incident and --clear-incident may write persistent data.
+incident=/persist/last-incident.json
+
+report() {
+    [ -r /var/log/messages ] || { echo 'System log unavailable' >&2; return 1; }
+    tail -c 65536 /var/log/messages | LC_ALL=C awk -f /usr/share/aawg/aawgd-report.awk
+}
+
+usage() {
+    echo 'Usage: aawgd-diagnostics [--audio|--report|--save-incident|--clear-incident]' >&2
+    exit 2
+}
+
+[ "$#" -le 1 ] || usage
+case "$1" in
+    --report) report; exit $? ;;
+    --save-incident)
+        umask 077
+        [ ! -d "$incident" ] || exit 1
+        tmp=$(mktemp /persist/.incident.XXXXXX) || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        trap 'exit 1' HUP INT TERM
+        report > "$tmp" && [ -s "$tmp" ] && [ "$(wc -c < "$tmp")" -le 8192 ] || exit 1
+        mv -f "$tmp" "$incident"
+        exit $? ;;
+    --clear-incident) rm -f "$incident"; exit $? ;;
+    --audio) ;;
+    '') [ "$#" -eq 0 ] || usage ;;
+    *) usage ;;
+esac
 
 if [ "$1" = "--audio" ]; then
     printf '=== Audio snapshot, uptime seconds ===\n'

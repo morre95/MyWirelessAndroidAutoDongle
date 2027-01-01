@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="sv">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>WirelessAA · Anslutningsrapport</title>
+<style>
+:root { --ink:#16323b; --muted:#496571; --line:#d5e0e0; --accent:#006854; --paper:#f5f8f6; }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:1rem/1.5 system-ui,sans-serif }
+header { background:var(--ink); color:white }
+nav,main { max-width:60rem; margin:auto; padding:1rem 5% }
+nav,.tools { display:flex; gap:1rem; flex-wrap:wrap; align-items:center; justify-content:space-between }
+nav strong { letter-spacing:-.03em; font-size:1.2rem }
+h1 { margin:1.25rem 0 .25rem; font-size:clamp(1.55rem,4vw,2.4rem); line-height:1.2; letter-spacing:-.04em }
+h2 { margin:0; letter-spacing:-.025em; font-size:1.2rem }
+p { color:var(--muted); margin:0 0 1.5rem }
+select,.open { font:inherit; border:1px solid var(--muted); padding:.65rem .9rem; border-radius:.4rem; background:white; color:inherit }
+.open { position:relative; cursor:pointer; color:white; background:var(--accent); border-color:var(--accent) }
+.open input { width:100%; height:100%; position:absolute; inset:0; opacity:0; cursor:pointer }
+.open:focus-within,:focus-visible { outline:3px solid #006fca; outline-offset:3px }
+#message { margin:1rem 0; font-size:.95rem; overflow-wrap:anywhere }
+.grid { display:grid; grid-template-columns: minmax(0, .86fr) minmax(0, 1.3fr); gap:1rem; align-items:start }
+section { border:1px solid var(--line); background:white; border-radius:.75rem; padding:1.3rem }
+#state { display:block; font-size:1.9rem; letter-spacing:-.04em; font-weight:700; color:var(--accent) }
+#state[data-state="error"], .warn { color:#9e371f }
+dl { margin:.75rem 0 0 }
+dl div { display:flex; justify-content:space-between; gap:.5rem; border-top:1px solid var(--line); padding:.7rem 0 }
+dt,small { color:var(--muted) }
+dd { margin:0; font-weight:600; text-align:right; overflow-wrap:anywhere }
+ol { padding:0; margin:.8rem 0 0; list-style:none }
+li { display:grid; grid-template-columns:5.5rem 1fr; gap:.5rem; padding:.45rem 0; align-items:baseline }
+li span, dd { font-variant-numeric:tabular-nums }
+li span { color:var(--muted); font-size:.87rem }
+li b { font-size:.95rem; font-weight:500; border-left:3px solid #65b6a1; padding-left:.75rem }
+li.warn b { border-color:#bc4028 }
+details { margin:1rem 0; padding:1rem 0; border-top:1px solid var(--line) }
+summary { color:var(--accent); font-weight:600; cursor:pointer; padding:.5rem 0 }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.875rem }
+@media (max-width:45rem) { .grid { grid-template-columns:1fr } section { padding:1rem } nav { font-size:.85rem } }
+</style>
+<header><nav><strong>WirelessAA</strong><span>Diagnostik · Offline</span></nav></header>
+<main>
+<h1>Anslutningsrapport</h1>
+<p>Öppna en sparad ögonblicksbild. Inga uppgifter skickas eller uppdateras automatiskt.</p>
+<div class="tools">
+  <label class="open">Öppna JSON-fil<input id="file" type="file" accept=".json,application/json"></label>
+  <select id="fixture" aria-label="Välj testfall" hidden></select>
+</div>
+<p id="message" role="status">Välj en fil från aawgd-diagnostics --report.</p>
+<div id="report" hidden>
+  <div class="grid">
+    <section>
+      <h2>Senast observerat</h2>
+      <span id="state"></span>
+      <dl id="status"></dl>
+    </section>
+    <section>
+      <h2>Händelser</h2>
+      <small>Tid från början av varje anslutningsförsök</small>
+      <ol id="events"></ol>
+      <p id="empty">Inga händelser i rapporten.</p>
+    </section>
+  </div>
+  <details><summary>Granska JSON-filen</summary><pre id="preview"></pre></details>
+</div>
+</main>
+<script type="application/json" id="samples">{}</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const samples = JSON.parse(byId('samples').textContent);
+const states = {active:'Aktiv', connecting:'Ansluter', disconnected:'Frånkopplad', error:'Fel', unknown:'Okänd'};
+const phases = {active:'Dubbelriktad trafik', phone:'Telefon', wifi:'Wi-Fi', usb:'USB', stopped:'Avslutad'};
+const steps = {
+  begin:'Försök påbörjat', bluetooth:'Bluetooth anslutet', wifi_info_sent:'Nätuppgifter skickade',
+  wifi_start_ok:'Wi-Fi-start bekräftad', wifi_connected:'Wi-Fi anslutet', wifi_unknown:'Okänt Wi-Fi-svar',
+  wifi_rejected:'Wi-Fi avvisat', wifi_malformed:'Ogiltigt Wi-Fi-svar', wifi_timeout:'Wi-Fi-svar uteblev',
+  wifi_truncated:'Ofullständigt Wi-Fi-svar', wifi_io_error:'Kommunikationsfel vid Wi-Fi-start',
+  wifi_closed_after_tcp:'Bluetooth-kanalen stängdes efter TCP-start',
+  tcp_accepted:'TCP anslutet', usb_start:'USB-start begärd', usb_configured:'USB konfigurerat',
+  usb_config_timeout:'USB-konfigurationen dröjde för länge', usb_start_timeout:'USB-start uteblev',
+  usb_retry:'Nytt USB-försök', usb_disconnected:'USB frånkopplat', accessory_open:'USB-tillbehör öppnat',
+  first_usb_to_tcp:'Första data till telefonen', first_tcp_to_usb:'Första data till bilen',
+  stopped:'Försök avslutat', partial_frame:'Ofullständig ram', usb_write_stall:'Skrivstopp till USB',
+  tcp_write_stall:'Skrivstopp till TCP'
+};
+const label = (map, key) => typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : 'Okänd';
+const number = n => Number.isSafeInteger(n) && n >= 0;
+const seconds = ms => (ms / 1000).toFixed(3).replace('.', ',') + ' s';
+function element(tag, value) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  return node;
+}
+function show(doc, source) {
+  const status = doc?.status, metrics = doc?.metrics ?? {};
+  if (!Number.isInteger(doc?.api_version)) return clearReport('Ogiltig rapport.');
+  if (doc.api_version !== 1) return clearReport('Den här versionen av rapporten stöds inte.');
+  if (typeof status?.state !== 'string' || !Array.isArray(doc.capabilities) ||
+      doc.capabilities.some(value => typeof value !== 'string') ||
+      !Array.isArray(doc.events) || doc.events.length > 32 ||
+      doc.events.some(e => !number(e?.attempt) || !number(e.elapsed_ms) || typeof e.step !== 'string') ||
+      typeof metrics !== 'object' || Array.isArray(metrics)) return clearReport('Ogiltig rapport.');
+  byId('state').textContent = label(states, status.state);
+  byId('state').dataset.state = status.state;
+  const rows = [
+    ['Fas', label(phases, status.phase)],
+    ['Försök', number(status.attempt) ? status.attempt : '–'],
+    ['Senaste mätning', number(status.elapsed_ms) ? seconds(status.elapsed_ms) : '–'],
+    ['Senaste fel', status.last_error ? label(steps, status.last_error) : 'Inget registrerat'],
+    ['Systemversion', typeof doc.version === 'string' ? doc.version : 'Okänd'],
+    ['Svarstid (TCP)', number(metrics.rtt_us) ? (metrics.rtt_us/1000).toLocaleString('sv') + ' ms' : '–'],
+    ['Omsändningar', number(metrics.retransmissions) ? metrics.retransmissions : '–'],
+    ['Socketprioritet', number(metrics.socket_priority) ? metrics.socket_priority : '–']
+  ];
+  byId('status').replaceChildren(...rows.map(([name, value]) => {
+    const row = document.createElement('div');
+    row.append(element('dt', name), element('dd', value));
+    return row;
+  }));
+  let attempt;
+  byId('events').replaceChildren(...doc.events.map(e => {
+    const line = document.createElement('li');
+    const prefix = attempt !== e.attempt ? '#' + e.attempt + ' · ' : '';
+    attempt = e.attempt;
+    line.append(element('span', seconds(e.elapsed_ms)), element('b', prefix + label(steps, e.step)));
+    if (e.step === status.last_error || /stall|partial_frame/.test(e.step)) line.className = 'warn';
+    return line;
+  }));
+  byId('empty').hidden = doc.events.length > 0;
+  byId('preview').textContent = JSON.stringify(doc, null, 2);
+  byId('message').textContent = source;
+  byId('report').hidden = false;
+}
+function clearReport(message) {
+  byId('report').hidden = true;
+  byId('preview').textContent = '';
+  byId('message').textContent = message;
+}
+const fixture = byId('fixture');
+if (samples.active) {
+  fixture.hidden = false;
+  for (const [key, name] of Object.entries({...states, incompatible:'Annan API-version'})) {
+    fixture.add(new Option('Testfall · ' + name, key));
+  }
+  fixture.onchange = () => show(samples[fixture.value], 'Simulerad rapport · API v1');
+  fixture.onchange();
+}
+byId('file').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = '';
+  fixture.selectedIndex = -1;
+  if (file.size > 8192) return clearReport('Filen är större än 8 KiB.');
+  try {
+    show(JSON.parse(await file.text()), 'Sparad rapport · API v1');
+  } catch {
+    clearReport('Det gick inte att läsa rapporten. Välj en giltig JSON-fil.');
+  }
+};
+</script>
+</html>

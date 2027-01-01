@@ -1,0 +1,20 @@
+{
+  "api_version": 1,
+  "capabilities": ["report"],
+  "version": "0.2.0",
+  "status": {"state":"active","phase":"active","attempt":1,"elapsed_ms":18426},
+  "events": [
+    {"attempt":1,"elapsed_ms":0,"step":"begin","code":1},
+    {"attempt":1,"elapsed_ms":582,"step":"bluetooth","code":0},
+    {"attempt":1,"elapsed_ms":1216,"step":"wifi_info_sent","code":0},
+    {"attempt":1,"elapsed_ms":1583,"step":"wifi_start_ok","code":0},
+    {"attempt":1,"elapsed_ms":2710,"step":"wifi_connected","code":0},
+    {"attempt":1,"elapsed_ms":2744,"step":"tcp_accepted","code":0},
+    {"attempt":1,"elapsed_ms":8240,"step":"usb_start","code":0},
+    {"attempt":1,"elapsed_ms":8473,"step":"usb_configured","code":0},
+    {"attempt":1,"elapsed_ms":8509,"step":"accessory_open","code":0},
+    {"attempt":1,"elapsed_ms":8604,"step":"first_usb_to_tcp","code":0},
+    {"attempt":1,"elapsed_ms":8646,"step":"first_tcp_to_usb","code":0}
+  ],
+  "metrics": {"rtt_us":2460,"retransmissions":2,"socket_priority":5}
+}

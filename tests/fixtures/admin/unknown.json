@@ -1,0 +1,6 @@
+{
+  "api_version": 1,
+  "capabilities": ["report"],
+  "status": {"state":"unknown"},
+  "events": []
+}

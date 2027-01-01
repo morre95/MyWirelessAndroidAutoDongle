@@ -10,6 +10,7 @@ endef
 define AAWG_INSTALL_TARGET_CMDS
     $(INSTALL) -D -m 0755 $(@D)/aawgd  $(TARGET_DIR)/usr/bin
     $(INSTALL) -D -m 0755 $(@D)/aawgd-diagnostics $(TARGET_DIR)/usr/bin/aawgd-diagnostics
+	$(INSTALL) -D -m 0644 $(@D)/aawgd-report.awk $(TARGET_DIR)/usr/share/aawg/aawgd-report.awk
 endef
 
 $(eval $(generic-package))

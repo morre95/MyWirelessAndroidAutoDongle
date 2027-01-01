@@ -1,0 +1,10 @@
+{
+  "api_version": 1,
+  "capabilities": ["report"],
+  "status": {"state":"connecting","phase":"wifi","attempt":3,"elapsed_ms":1865},
+  "events": [
+    {"attempt":3,"elapsed_ms":0,"step":"begin","code":1},
+    {"attempt":3,"elapsed_ms":782,"step":"bluetooth","code":0},
+    {"attempt":3,"elapsed_ms":1865,"step":"wifi_info_sent","code":0}
+  ]
+}

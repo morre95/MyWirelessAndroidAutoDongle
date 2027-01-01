@@ -1,0 +1,10 @@
+{
+  "api_version": 1,
+  "capabilities": ["report"],
+  "status": {"state":"disconnected","phase":"stopped","attempt":4,"elapsed_ms":54721},
+  "events": [
+    {"attempt":4,"elapsed_ms":0,"step":"begin","code":1},
+    {"attempt":4,"elapsed_ms":424,"step":"bluetooth","code":0},
+    {"attempt":4,"elapsed_ms":54721,"step":"stopped","code":0}
+  ]
+}
