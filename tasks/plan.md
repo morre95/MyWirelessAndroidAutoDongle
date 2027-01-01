@@ -1,6 +1,6 @@
 # Implementation plan: Radxa ZERO 3W support
 
-> **Separate proposal for review** · [Etapp 1–5 för dongeln](dongle-roadmap.md) covers the desktop test bench, Wi-Fi audio experiments, connection handling, administration, updates and the Flutter app. The approvals below apply only to Radxa support. The proposal uses local planning IDs pending publication in GitHub Issues.
+> **Current session** · Resume from the [1 January 2027 dongle handoff](../docs/handoffs/2027-01-01-dongle.md) and [Etapp 1–5 för dongeln](dongle-roadmap.md). The plan and approvals below cover the earlier Radxa work.
 
 **Status:** Approved by the owner on 2026-10-14 (Phase 2: Plan).
 **Plan approval:** Owner confirmed: "ja jag godkänner planen".
@@ -10,7 +10,7 @@
 **Specification:** [Approved hardware-support spec, issue #4](https://github.com/morre95/MyWirelessAndroidAutoDongle/issues/4).
 **Target:** Radxa ZERO 3W, 1 GB RAM, no eMMC, microSD boot.
 **Task tracker:** GitHub Issues in `morre95/MyWirelessAndroidAutoDongle`.
-**Session handoff:** [2026-10-22 Bluetooth-test preparation](../docs/handoffs/2026-10-22-radxa-bluetooth-test.md) records the next prepared image and physical checkpoint. The [radio-test record](../docs/handoffs/2026-10-22-radxa-radio-test.md) records successful firmware/reset evidence and verified recovery. The [2026-10-21 source-selection record](../docs/handoffs/2026-10-21-radxa-zero3w.md) retains the earlier commit/reference details and firmware inquiry.
+**Historical Radxa handoffs** · [Release check](../docs/handoffs/2026-10-26-radxa-release.md), [Bluetooth-test preparation](../docs/handoffs/2026-10-22-radxa-bluetooth-test.md), [radio-test record](../docs/handoffs/2026-10-22-radxa-radio-test.md) and [source-selection record](../docs/handoffs/2026-10-21-radxa-zero3w.md).
 
 ## Overview and assumptions
 

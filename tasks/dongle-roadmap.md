@@ -2,6 +2,8 @@
 
 **Utvecklingsplan · 1 januari 2027 · Utgångspunkt `437227a`**
 
+**Fortsätt här** · [Överlämning 1 januari 2027](../docs/handoffs/2027-01-01-dongle.md) med testbilder, verifierade resultat och nästa steg inför ljudprovet 1.9.
+
 Första målet är att kunna spela musik via dongeln vid skrivbordet, markera när ljudet hackar och avgöra om ändrad Wi-Fi-prioritet hjälper. Samma mätningar ska senare kunna visas i webbläsaren och i en frivillig Android-app byggd med Flutter.
 
 | Etapp | Det vi ska kunna demonstrera | Idéer i funktionskartan |
