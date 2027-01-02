@@ -2,7 +2,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'admin_client.dart';
+import 'credential_store.dart';
+import 'device_view.dart';
 import 'report.dart';
+import 'report_terms.dart';
 
 void main() => runApp(const DongleApp());
 
@@ -18,7 +22,10 @@ const _options = {
 };
 
 class DongleApp extends StatelessWidget {
-  const DongleApp({super.key});
+  const DongleApp({super.key, this.credentialStore, this.adminClient});
+
+  final CredentialStore? credentialStore;
+  final DongleAdminClient? adminClient;
 
   @override
   Widget build(BuildContext context) {
@@ -29,19 +36,25 @@ class DongleApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff136650)),
         scaffoldBackgroundColor: const Color(0xfff6f7f5),
       ),
-      home: const _Dashboard(),
+      home: _Dashboard(credentialStore, adminClient),
     );
   }
 }
 
 class _Dashboard extends StatefulWidget {
-  const _Dashboard();
+  const _Dashboard(this.store, this.client);
+
+  final CredentialStore? store;
+  final DongleAdminClient? client;
 
   @override
   State<_Dashboard> createState() => _DashboardState();
 }
 
 class _DashboardState extends State<_Dashboard> {
+  bool deviceMode = false;
+  bool visited = false;
+  late final store = widget.store ?? CredentialStore();
   String scenario = 'active';
   Future<Report>? current;
 
@@ -67,91 +80,57 @@ class _DashboardState extends State<_Dashboard> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 620),
-            child: ListView(
-              padding: const EdgeInsets.all(20),
+            child: Column(
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.directions_car_rounded, size: 28),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'WirelessAA',
-                        style: theme.textTheme.titleLarge,
-                      ),
-                    ),
-                    Text(
-                      'TESTDATA',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        letterSpacing: 1.5,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                DropdownButtonFormField<String>(
-                  initialValue: scenario,
-                  decoration: const InputDecoration(
-                    labelText: 'Testfall',
-                    border: OutlineInputBorder(),
-                  ),
-                  isExpanded: true,
-                  items: _options.entries
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e.key,
-                          child: Text(e.value),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) {
-                    if (value != null) _select(value);
-                  },
-                ),
-                if (scenario == 'network')
-                  Row(
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                  child: Row(
                     children: [
-                      Expanded(child: Text('$_host:8765')),
-                      TextButton.icon(
-                        onPressed: () => _select('network'),
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Hämta igen'),
+                      const Icon(Icons.directions_car_rounded, size: 28),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'WirelessAA',
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                      Text(
+                        deviceMode ? 'SERVICE' : 'TESTDATA',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          letterSpacing: 1.5,
+                          color: theme.colorScheme.primary,
+                        ),
                       ),
                     ],
                   ),
-                const SizedBox(height: 18),
-                FutureBuilder<Report>(
-                  future: current ??= _load(),
-                  builder: (context, snap) {
-                    if (snap.connectionState != ConnectionState.done) {
-                      return const LinearProgressIndicator();
-                    }
-                    if (snap.hasError) {
-                      final (title, help) = switch (snap.error) {
-                        UnsupportedError() => (
-                          'Versionen stöds inte',
-                          'Välj ett testfall för API v1.',
+                ),
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Testdata')),
+                    ButtonSegment(value: true, label: Text('Dongel')),
+                  ],
+                  selected: {deviceMode},
+                  onSelectionChanged: (value) => setState(() {
+                    deviceMode = value.single;
+                    visited = true;
+                    FocusScope.of(context).unfocus();
+                  }),
+                ),
+                Expanded(
+                  child: IndexedStack(
+                    index: deviceMode ? 1 : 0,
+                    children: [
+                      _samples(theme),
+                      if (visited)
+                        DeviceView(
+                          store: store,
+                          client: widget.client ?? const DongleAdminClient(),
+                          snapshot: (report) =>
+                              _Snapshot(report, simulated: false),
                         ),
-                        FormatException() => (
-                          'Ogiltig rapport',
-                          'Kontrollera testserverns adress och svarsformat.',
-                        ),
-                        _ => (
-                          'Ingen kontakt',
-                          'Kontrollera Wi-Fi, nätverksåtkomst och att testservern körs.',
-                        ),
-                      };
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(title, style: theme.textTheme.headlineSmall),
-                          Text(help),
-                        ],
-                      );
-                    }
-                    return _Snapshot(snap.requireData);
-                  },
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -160,13 +139,78 @@ class _DashboardState extends State<_Dashboard> {
       ),
     );
   }
+
+  Widget _samples(ThemeData theme) => ListView(
+    padding: const EdgeInsets.all(20),
+    children: [
+      DropdownButtonFormField<String>(
+        initialValue: scenario,
+        decoration: const InputDecoration(
+          labelText: 'Testfall',
+          border: OutlineInputBorder(),
+        ),
+        isExpanded: true,
+        items: _options.entries
+            .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+            .toList(),
+        onChanged: (value) {
+          if (value != null) _select(value);
+        },
+      ),
+      if (scenario == 'network')
+        Row(
+          children: [
+            Expanded(child: Text('$_host:8765')),
+            TextButton.icon(
+              onPressed: () => _select('network'),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Hämta igen'),
+            ),
+          ],
+        ),
+      const SizedBox(height: 18),
+      FutureBuilder<Report>(
+        future: current ??= _load(),
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const LinearProgressIndicator();
+          }
+          if (snap.hasError) {
+            final (title, help) = switch (snap.error) {
+              UnsupportedError() => (
+                'Versionen stöds inte',
+                'Välj ett testfall för API v1.',
+              ),
+              FormatException() => (
+                'Ogiltig rapport',
+                'Kontrollera testserverns adress och svarsformat.',
+              ),
+              _ => (
+                'Ingen kontakt',
+                'Kontrollera Wi-Fi, nätverksåtkomst och att testservern körs.',
+              ),
+            };
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: theme.textTheme.headlineSmall),
+                Text(help),
+              ],
+            );
+          }
+          return _Snapshot(snap.requireData);
+        },
+      ),
+    ],
+  );
 }
 
 String _time(int ms) =>
     '${(ms / 1000).toStringAsFixed(2).replaceAll('.', ',')} s';
 
 class _Snapshot extends StatelessWidget {
-  const _Snapshot(this.data);
+  const _Snapshot(this.data, {this.simulated = true});
+  final bool simulated;
   final Report data;
 
   @override
@@ -199,34 +243,6 @@ class _Snapshot extends StatelessWidget {
       if (data.version != null) 'v${data.version}',
     ];
     final rtt = data.rttUs;
-    const steps = {
-      'begin': 'Start',
-      'bluetooth': 'Bluetooth',
-      'wifi_info_sent': 'Nätuppgifter skickade',
-      'wifi_start_ok': 'Wi-Fi startat',
-      'wifi_connected': 'Wi-Fi anslutet',
-      'wifi_closed_after_tcp': 'Bluetooth-kanalen stängdes efter TCP-start',
-      'wifi_unknown': 'Okänt Wi-Fi-svar',
-      'wifi_rejected': 'Telefonen avvisade anslutningen',
-      'wifi_timeout': 'Wi-Fi-svaret dröjde för länge',
-      'wifi_malformed': 'Ogiltigt Wi-Fi-svar',
-      'wifi_truncated': 'Ofullständigt Wi-Fi-svar',
-      'wifi_io_error': 'Kommunikationsfel vid Wi-Fi-start',
-      'tcp_accepted': 'TCP anslutet',
-      'usb_start': 'USB-start begärd',
-      'usb_configured': 'USB konfigurerat',
-      'usb_start_timeout': 'Bilen svarade inte i tid',
-      'usb_config_timeout': 'USB väntade för länge',
-      'usb_disconnected': 'USB frånkopplat',
-      'usb_retry': 'Nytt USB-försök',
-      'partial_frame': 'Ofullständig ram',
-      'usb_write_stall': 'Fördröjning till bilen',
-      'tcp_write_stall': 'Fördröjning till telefonen',
-      'accessory_open': 'Tillbehör öppnat',
-      'first_usb_to_tcp': 'Första data till telefonen',
-      'first_tcp_to_usb': 'Första data till bilen',
-      'stopped': 'Anslutning avslutad',
-    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -261,7 +277,7 @@ class _Snapshot extends StatelessWidget {
               if (data.error != null) ...[
                 const SizedBox(height: 10),
                 Text(
-                  "Senaste fel · ${steps[data.error] ?? 'Okänt fel'}",
+                  "Senaste fel · ${reportStepLabels[data.error] ?? 'Okänt fel'}",
                   style: const TextStyle(color: Colors.white),
                 ),
               ],
@@ -270,7 +286,9 @@ class _Snapshot extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Text(
-          'Sparad ögonblicksbild med simulerade värden.',
+          simulated
+              ? 'Sparad ögonblicksbild med simulerade värden.'
+              : 'Ögonblicksbild från dongeln vid senaste hämtning.',
           style: text.bodySmall,
         ),
         const SizedBox(height: 20),
@@ -309,7 +327,9 @@ class _Snapshot extends StatelessWidget {
                     style: text.bodySmall,
                   ),
                 ),
-                Expanded(child: Text(steps[event.name] ?? 'Okänd händelse')),
+                Expanded(
+                  child: Text(reportStepLabels[event.name] ?? 'Okänd händelse'),
+                ),
               ],
             ),
           ),

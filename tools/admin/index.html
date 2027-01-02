@@ -2,12 +2,12 @@
 <html lang="sv">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>WirelessAA · Anslutningsrapport</title>
 <style>
 :root { --ink:#16323b; --muted:#496571; --line:#d5e0e0; --accent:#006854; --paper:#f5f8f6; }
 * { box-sizing:border-box }
-body { margin:0; color:var(--ink); background:var(--paper); font:1rem/1.5 system-ui,sans-serif }
+body { overflow-wrap:anywhere; margin:0; color:var(--ink); background:var(--paper); font:1rem/1.5 system-ui,sans-serif }
 header { background:var(--ink); color:white }
 nav,main { max-width:60rem; margin:auto; padding:1rem 5% }
 nav,.tools { display:flex; gap:1rem; flex-wrap:wrap; align-items:center; justify-content:space-between }
@@ -15,7 +15,20 @@ nav strong { letter-spacing:-.03em; font-size:1.2rem }
 h1 { margin:1.25rem 0 .25rem; font-size:clamp(1.55rem,4vw,2.4rem); line-height:1.2; letter-spacing:-.04em }
 h2 { margin:0; letter-spacing:-.025em; font-size:1.2rem }
 p { color:var(--muted); margin:0 0 1.5rem }
-select,.open { font:inherit; border:1px solid var(--muted); padding:.65rem .9rem; border-radius:.4rem; background:white; color:inherit }
+select,.open,button,#code { max-width:100%; min-width:0; font:inherit; border:1px solid var(--muted); padding:.65rem .9rem; border-radius:.4rem; background:white; color:inherit }
+[hidden] { display:none !important }
+button { cursor:pointer; font-weight:600 }
+button:disabled { opacity:.65; cursor:default }
+button.primary { color:white; background:var(--accent); border-color:var(--accent) }
+#service-panel { margin:1.25rem 0; overflow-wrap:anywhere }
+#service-panel p { margin:.6rem 0 }
+#fingerprint { display:block; font-size:.95rem; line-height:1.6 }
+#enroll-form,.actions { display:flex; flex-wrap:wrap; gap:.75rem; align-items:end }
+#enroll-form label { max-width:100%; min-width:0 }
+#code { display:block; margin-top:.25rem; width:15rem }
+#stale,#service-error { color:#8d301a; background:#fff1e9; padding:.75rem; border-left:3px solid currentColor }
+#service-error:empty { display:none }
+#last-fetch,#window { font-variant-numeric:tabular-nums }
 .open { position:relative; cursor:pointer; color:white; background:var(--accent); border-color:var(--accent) }
 .open input { width:100%; height:100%; position:absolute; inset:0; opacity:0; cursor:pointer }
 .open:focus-within,:focus-visible { outline:3px solid #006fca; outline-offset:3px }
@@ -37,18 +50,41 @@ li.warn b { border-color:#bc4028 }
 details { margin:1rem 0; padding:1rem 0; border-top:1px solid var(--line) }
 summary { color:var(--accent); font-weight:600; cursor:pointer; padding:.5rem 0 }
 pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.875rem }
-@media (max-width:45rem) { .grid { grid-template-columns:1fr } section { padding:1rem } nav { font-size:.85rem } }
+@media (max-width:45rem) { .grid { grid-template-columns:minmax(0,1fr) } section { padding:1rem } nav { font-size:.85rem } }
 </style>
-<header><nav><strong>WirelessAA</strong><span>Diagnostik · Offline</span></nav></header>
+<header><nav><strong>WirelessAA</strong><span id="mode">Diagnostik · Offline</span></nav></header>
 <main>
 <h1>Anslutningsrapport</h1>
-<p>Öppna en sparad ögonblicksbild. Inga uppgifter skickas eller uppdateras automatiskt.</p>
-<div class="tools">
+<p id="intro">Öppna en sparad ögonblicksbild. Inga uppgifter skickas eller uppdateras automatiskt.</p>
+<section id="service-panel" hidden aria-labelledby="service-title">
+  <div class="tools">
+    <h2 id="service-title">Lokal service</h2>
+    <strong id="device-id"></strong>
+  </div>
+  <div id="identity" hidden>
+    <p>Kontrollera att SHA-256 för certifikatet i webbläsaren stämmer med det från SD-kortets förberedelse innan du anger koden.</p>
+    <code id="fingerprint"></code>
+  </div>
+  <p id="window">Hämtar enhetsinformation…</p>
+  <form id="enroll-form" hidden autocomplete="off">
+    <label>Engångskod<input id="code" type="password" maxlength="14" placeholder="XXXX-XXXX-XXXX" required autocomplete="off"></label>
+    <button id="enroll" class="primary">Anslut</button>
+  </form>
+  <button id="reload-info" hidden>Kontrollera igen</button>
+  <div id="session" class="actions" hidden>
+    <button id="refresh" class="primary">Uppdatera rapport</button>
+    <button id="logout">Logga ut</button>
+  </div>
+  <p id="service-error" role="alert"></p>
+</section>
+<div class="tools" id="offline">
   <label class="open">Öppna JSON-fil<input id="file" type="file" accept=".json,application/json"></label>
   <select id="fixture" aria-label="Välj testfall" hidden></select>
 </div>
 <p id="message" role="status">Välj en fil från aawgd-diagnostics --report.</p>
 <div id="report" hidden>
+  <p id="last-fetch" hidden></p>
+  <p id="stale" role="status" hidden>Rapporten kan vara inaktuell. Uppdatera för att se en ny ögonblicksbild.</p>
   <div class="grid">
     <section>
       <h2>Senast observerat</h2>
@@ -62,7 +98,9 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.875rem }
       <p id="empty">Inga händelser i rapporten.</p>
     </section>
   </div>
-  <details><summary>Granska JSON-filen</summary><pre id="preview"></pre></details>
+  <details><summary>Granska JSON-filen</summary><pre id="preview"></pre>
+    <button id="export" class="primary">Exportera JSON</button>
+  </details>
 </div>
 </main>
 <script type="application/json" id="samples">{}</script>
@@ -93,15 +131,40 @@ function element(tag, value) {
   node.textContent = value;
   return node;
 }
-function show(doc, source) {
+// Keep unknown extension fields out of both the preview and the download.
+function reportJson(doc) {
+  const tag = (map, value) => Object.hasOwn(map, value) ? value : 'unknown';
+  const optional = value => number(value) ? value : undefined;
+  const {status, metrics} = doc;
+  return JSON.stringify({
+    api_version: 1, capabilities: doc.capabilities.includes('report') ? ['report'] : [],
+    version: typeof doc.version === 'string' && doc.version.length <= 48 &&
+      /^[0-9]+(\.[0-9]+){1,3}$/.test(doc.version) ? doc.version : undefined,
+    status: {
+      state: tag(states, status.state),
+      phase: typeof status.phase === 'string' ? tag(phases, status.phase) : undefined,
+      last_error: typeof status.last_error === 'string' ? tag(steps, status.last_error) : undefined,
+      attempt: optional(status.attempt), elapsed_ms: optional(status.elapsed_ms)
+    },
+    events: doc.events.map(e => ({
+      attempt: e.attempt, elapsed_ms: e.elapsed_ms, step: tag(steps, e.step),
+      code: Number.isSafeInteger(e.code) ? e.code : undefined
+    })),
+    metrics: metrics ? {
+      rtt_us: optional(metrics.rtt_us), retransmissions: optional(metrics.retransmissions),
+      socket_priority: optional(metrics.socket_priority)
+    } : undefined
+  }, null, 2);
+}
+function show(doc, source, invalid = clearReport) {
   const status = doc?.status, metrics = doc?.metrics ?? {};
-  if (!Number.isInteger(doc?.api_version)) return clearReport('Ogiltig rapport.');
-  if (doc.api_version !== 1) return clearReport('Den här versionen av rapporten stöds inte.');
+  if (!Number.isInteger(doc?.api_version)) return invalid('Ogiltig rapport.');
+  if (doc.api_version !== 1) return invalid('Den här versionen av rapporten stöds inte.');
   if (typeof status?.state !== 'string' || !Array.isArray(doc.capabilities) ||
       doc.capabilities.some(value => typeof value !== 'string') ||
       !Array.isArray(doc.events) || doc.events.length > 32 ||
       doc.events.some(e => !number(e?.attempt) || !number(e.elapsed_ms) || typeof e.step !== 'string') ||
-      typeof metrics !== 'object' || Array.isArray(metrics)) return clearReport('Ogiltig rapport.');
+      typeof metrics !== 'object' || Array.isArray(metrics)) return invalid('Ogiltig rapport.');
   byId('state').textContent = label(states, status.state);
   byId('state').dataset.state = status.state;
   const rows = [
@@ -129,7 +192,8 @@ function show(doc, source) {
     return line;
   }));
   byId('empty').hidden = doc.events.length > 0;
-  byId('preview').textContent = JSON.stringify(doc, null, 2);
+  byId('preview').textContent = reportJson(doc);
+  byId('preview').parentElement.open = false;
   byId('message').textContent = source;
   byId('report').hidden = false;
 }
@@ -138,6 +202,15 @@ function clearReport(message) {
   byId('preview').textContent = '';
   byId('message').textContent = message;
 }
+byId('export').onclick = () => {
+  const blob = new Blob([byId('preview').textContent], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'wirelessaa-rapport.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 const fixture = byId('fixture');
 if (samples.active) {
   fixture.hidden = false;
@@ -159,5 +232,176 @@ byId('file').onchange = async event => {
     clearReport('Det gick inte att läsa rapporten. Välj en giltig JSON-fil.');
   }
 };
+
+function servicePanel() {
+  let token = null, identity = null, busy = false;
+  let closesAt = 0, lockedUntil = 0, lastFetch = 0, failed = false;
+  const error = byId('service-error');
+  const code = byId('code');
+  byId('mode').textContent = 'Diagnostik · Serviceläge';
+  byId('intro').textContent = 'Hämta en ögonblicksbild från dongeln. Rapporten uppdateras bara när du begär det.';
+  byId('offline').hidden = true;
+  byId('service-panel').hidden = false;
+  byId('message').textContent = '';
+
+  function update() {
+    const now = Date.now();
+    const wait = Math.ceil((lockedUntil - now) / 1000);
+    const remaining = Math.ceil((closesAt - now) / 1000);
+    const canEnroll = identity && wait <= 0 && remaining > 0;
+    byId('enroll-form').hidden = !!token || !canEnroll;
+    byId('reload-info').hidden = !!token || !!canEnroll || wait > 0;
+    byId('session').hidden = !token;
+    if (token) byId('window').textContent = 'Inloggad för att läsa rapporter.';
+    else if (wait > 0) byId('window').textContent = 'Registreringen är låst. Vänta ' + wait + ' s.';
+    else if (canEnroll) byId('window').textContent = 'Registreringen är öppen i ' + remaining + ' s till.';
+    else byId('window').textContent = identity ? 'Registreringen är stängd. Förbered SD-kortet igen.' : 'Enhetsinformation saknas.';
+    if (lastFetch) {
+      const age = Math.max(0, Math.floor((now - lastFetch) / 1000));
+      byId('last-fetch').hidden = false;
+      byId('last-fetch').textContent = 'Senast hämtad ' + new Date(lastFetch).toLocaleTimeString('sv-SE') + ' · ' + age + ' s sedan';
+      byId('stale').hidden = !failed && age < 60 && now >= lastFetch;
+    }
+  }
+
+  async function request(path, method = 'GET', body) {
+    const headers = {};
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (body) headers['Content-Type'] = 'application/json';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch('/api/v1/' + path, {
+        method, headers, body: JSON.stringify(body), signal: controller.signal,
+        mode:'same-origin', credentials:'omit', cache:'no-store', redirect:'error'
+      });
+      const status = response.status;
+      if (status === 204 || status === 503 || (status === 401 && token)) return {status};
+      if (!/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type')) ||
+          Number(response.headers.get('Content-Length')) > 8192) throw new Error();
+      const reader = response.body.getReader();
+      const bytes = new Uint8Array(8192);
+      let offset = 0;
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        if (offset + value.length > bytes.length) {
+          controller.abort();
+          throw new Error();
+        }
+        bytes.set(value, offset);
+        offset += value.length;
+      }
+      const text = new TextDecoder('utf-8', {fatal:true}).decode(bytes.subarray(0, offset));
+      return {status, data:JSON.parse(text)};
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    error.textContent = '';
+    const controls = byId('service-panel').querySelectorAll('button,input');
+    controls.forEach(control => control.disabled = true);
+    try {
+      await action();
+    } catch {
+      if (token) failed = true;
+      error.textContent = 'Kunde inte läsa svaret från dongeln. Kontrollera Wi-Fi och försök igen.';
+    } finally {
+      busy = false;
+      controls.forEach(control => control.disabled = false);
+      update();
+    }
+  }
+
+  async function info() {
+    const {status, data} = await request('info');
+    if (status !== 200 || data.api_version !== 1 ||
+        typeof data.device_id !== 'string' || !/^[a-f0-9]{16}$/i.test(data.device_id) ||
+        typeof data.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(data.fingerprint_sha256) ||
+        !number(data.enrollment_remaining_s) || !number(data.lockout_remaining_s) ||
+        typeof data.locked_out !== 'boolean' || typeof data.enrollment_open !== 'boolean') throw new Error();
+    identity = data;
+    byId('identity').hidden = false;
+    byId('device-id').textContent = 'Enhets-ID · ' + data.device_id;
+    byId('fingerprint').textContent = data.fingerprint_sha256.match(/.{8}/g).join(' ');
+    closesAt = data.enrollment_open ? Date.now() + data.enrollment_remaining_s * 1000 : 0;
+    lockedUntil = data.locked_out ? Date.now() + data.lockout_remaining_s * 1000 : 0;
+  }
+
+  async function refresh() {
+    const {status, data} = await request('report');
+    if (status === 401) {
+      token = null;
+      failed = true;
+      error.textContent = 'Behörigheten har gått ut eller återkallats. Registrera dongeln igen.';
+      return;
+    }
+    if (status !== 200) {
+      failed = true;
+      error.textContent = 'Rapporten är inte tillgänglig. Försök igen.';
+      return;
+    }
+    show(data, 'Ögonblicksbild från dongeln · API v1', () => { throw new Error(); });
+    lastFetch = Date.now();
+    failed = false;
+  }
+
+  async function enroll() {
+    const value = code.value.trim().toUpperCase().replace(/[- ]/g, '');
+    code.value = '';
+    if (!/^[0-9A-Z]{12}$/.test(value)) {
+      error.textContent = 'Ange engångskoden i formatet XXXX-XXXX-XXXX.';
+      return;
+    }
+    const {status, data} = await request('enroll', 'POST', {code:value.match(/.{4}/g).join('-')});
+    if (status === 401 && number(data.attempts_remaining)) {
+      error.textContent = 'Fel engångskod. ' + data.attempts_remaining + ' försök kvar.';
+    } else if (status === 403) {
+      closesAt = 0;
+      error.textContent = 'Engångskoden är förbrukad eller har gått ut.';
+    } else if (status === 429 && number(data.retry_after)) {
+      lockedUntil = Date.now() + data.retry_after * 1000;
+    } else if (status === 200 && data.api_version === 1 && data.device_id === identity.device_id &&
+               data.fingerprint_sha256 === identity.fingerprint_sha256 &&
+               typeof data.token === 'string' && /^[0-9a-f]{64}$/i.test(data.token)) {
+      token = data.token;
+      closesAt = 0;
+      await refresh();
+    } else {
+      error.textContent = 'Kunde inte bekräfta dongelns identitet eller behörighet.';
+    }
+  }
+
+  async function logout() {
+    try {
+      const {status} = await request('logout', 'POST');
+      if (status !== 204 && status !== 401) throw new Error();
+    } catch {
+      error.textContent = 'Lokalt utloggad. Dongeln kunde inte bekräfta utloggningen.';
+    } finally {
+      token = null;
+      lastFetch = 0;
+      clearReport('Utloggad.');
+      byId('events').replaceChildren();
+      byId('status').replaceChildren();
+      byId('state').textContent = '';
+    }
+  }
+
+  byId('enroll-form').onsubmit = event => {
+    event.preventDefault();
+    run(enroll);
+  };
+  byId('reload-info').onclick = () => run(info);
+  byId('refresh').onclick = () => run(refresh);
+  byId('logout').onclick = () => run(logout);
+  setInterval(update, 1000);
+  run(info);
+}
+if (window.location.protocol === 'https:' && !document.documentElement.hasAttribute('data-offline')) servicePanel();
 </script>
 </html>

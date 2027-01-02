@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'enrollment.dart';
+import 'report_terms.dart';
+
 typedef Step = ({String name, int ms, int attempt});
 
 class Report {
@@ -15,12 +18,14 @@ class Report {
     this.retransmissions,
     this.priority,
     this.steps,
+    this.previewJson,
   );
 
   final String state;
   final String? phase, version, error;
   final int? attempt, elapsedMs, rttUs, retransmissions, priority;
   final List<Step> steps;
+  final String previewJson;
 
   factory Report.parse(String text) {
     if (text.length > 8192 || utf8.encode(text).length > 8192) {
@@ -59,6 +64,41 @@ class Report {
     }
     int? number(Object? v) => v is int && v >= 0 ? v : null;
     String? label(Object? v) => v is String && v.length <= 48 ? v : null;
+    // Export only v1 report fields. Unknown extensions may contain identifiers.
+    const states = {'active', 'connecting', 'error', 'disconnected', 'unknown'};
+    const phases = {'phone', 'wifi', 'usb', 'active', 'stopped', 'unknown'};
+    String step(String name) =>
+        reportStepLabels.containsKey(name) ? name : 'unknown';
+    final version = label(json['version']);
+    final preview = {
+      'api_version': 1,
+      'capabilities': [if (capabilities.contains('report')) 'report'],
+      if (version != null &&
+          RegExp(r'^[0-9]+(\.[0-9]+){1,3}$').hasMatch(version))
+        'version': version,
+      'status': {
+        'state': states.contains(status['state']) ? status['state'] : 'unknown',
+        if (status['phase'] case String phase)
+          'phase': phases.contains(phase) ? phase : 'unknown',
+        if (status['last_error'] case String error) 'last_error': step(error),
+        'attempt': ?number(status['attempt']),
+        'elapsed_ms': ?number(status['elapsed_ms']),
+      },
+      'events': [
+        for (final event in events)
+          {
+            'attempt': event['attempt'],
+            'elapsed_ms': event['elapsed_ms'],
+            'step': step(event['step']),
+            if (event['code'] is int) 'code': event['code'],
+          },
+      ],
+      if (json['metrics'] is Map)
+        'metrics': {
+          for (final key in ['rtt_us', 'retransmissions', 'socket_priority'])
+            key: ?number(metrics[key]),
+        },
+    };
     return Report._(
       status['state'],
       label(status['phase']),
@@ -70,27 +110,15 @@ class Report {
       number(metrics['retransmissions']),
       number(metrics['socket_priority']),
       List.unmodifiable(steps),
+      const JsonEncoder.withIndent('  ').convert(preview),
     );
   }
 }
 
 // Developer-only endpoint for synthetic snapshots. No names, redirects,
 // proxies, credentials, caller-controlled paths or production writes.
-Uri mockEndpoint(String host) {
-  final address = InternetAddress.tryParse(host);
-  if (address != null &&
-      address.type == InternetAddressType.IPv4 &&
-      address.address == host) {
-    final bytes = address.rawAddress;
-    if (host == '127.0.0.1' ||
-        bytes[0] == 10 ||
-        (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-        (bytes[0] == 192 && bytes[1] == 168)) {
-      return Uri.http('$host:8765', '/api/v1/report');
-    }
-  }
-  throw const FormatException();
-}
+Uri mockEndpoint(String host) =>
+    Uri.http('${validateLocalHost(host)}:8765', '/api/v1/report');
 
 Future<Report> fetchSample(String host) async {
   final client = HttpClient()..findProxy = (_) => 'DIRECT';

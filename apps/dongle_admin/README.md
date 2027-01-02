@@ -1,14 +1,14 @@
 # WirelessAA Test
 
-Read-only Android prototype for the [local report](../../docs/admin-api.md).
-The Swedish dashboard shows simulated snapshots. Use **Testfall** to switch
+The Swedish Android dashboard starts in **Testdata** with simulated
+snapshots of the [local report](../../docs/admin-api.md). Use **Testfall** to switch
 between six examples, including a USB timeout and an incompatible API version.
 The [samples](../../tests/fixtures/admin/) are shared with the web viewer via
 a relative symlink. Check out the repository with symlink support.
 
-The app cannot change settings or connect to a real administration service.
-The dongle has no HTTP listener for this prototype. Keep credentials and real
-device reports out of the mock server.
+**Dongel** connects to a provisioned local HTTPS service. The app can read
+diagnostics and manage its own session. It cannot change dongle settings.
+Keep real reports and credentials out of the debug mock server.
 
 ## Run offline
 
@@ -27,6 +27,58 @@ targets Android API 36, requires API 24 or higher and supports arm64-v8a.
 With a development phone connected over USB and debugging authorized, use
 `adb install -r build/app/outputs/flutter-apk/app-debug.apk`. Open **WirelessAA
 Test** on the phone. The bundled scenarios work without a network.
+
+With the locked packages and Flutter artifacts cached, use
+`flutter pub get --offline`, then `flutter analyze --no-pub` and
+`flutter test --no-pub`. The current Android manifests grant network access
+in debug and profile builds only. Use the debug APK for device testing.
+
+## Connect a dongle
+
+1. Physically prepare the dongle’s SD card on a trusted computer using
+   `tools/admin_provision.py`. Keep the resulting enrollment link, QR
+   payload and one-time code private. Connect the phone to the dongle’s Wi-Fi.
+2. Open **Dongel**. Paste the `wirelessaa-enroll://v1?…` link or the text
+   decoded from the QR code into **Anslutningslänk**. There is no camera
+   scanner. Alternatively use **Ange manuellt** and enter the private IPv4
+   address, port, full certificate fingerprint and code.
+3. Compare the preview with the provisioning output. Check the address,
+   device ID (when using a link) and all eight groups of the fingerprint.
+   Tap **Anslut och registrera**. If the identity differs, stop and check
+   the original provisioning output. A closed enrollment window or a spent
+   code requires fresh physical preparation. Respect the displayed wait
+   time after a lockout.
+
+The client accepts RFC 1918 IPv4 addresses and `127.0.0.1` only. Each
+direct TLS connection checks the host, port and SHA-256 of the entire
+DER-encoded certificate against the provisioning data before sending
+credentials. The client uses TLS 1.2 or newer, trusts no system roots,
+follows no redirects and bypasses proxies. Each request is limited to five
+seconds and 8 KiB of response data. The verified information response
+supplies the device ID for manual entry.
+
+Android stores the device identity, session token and expiry in private
+preferences encrypted with an AES-GCM key held in Android Keystore.
+The one-time code is never saved by the app. Other platforms keep the
+session in memory only. Opening **Dongel** restores a saved session and
+requests a snapshot. Expired or revoked authorization requires enrollment
+again. **Glöm enhet** asks for confirmation, deletes local credentials
+and the displayed report, and attempts to revoke the session on the
+dongle. If the dongle is offline, server-side authorization may remain
+valid until expiry.
+
+## Inspect and share a report
+
+**Senast hämtad** shows the last successful fetch in the phone’s local
+time. The status, metrics and event timeline describe that snapshot.
+After 60 seconds or a failed refresh, the app warns that the data may
+be stale. Tap **Hämta rapport** to retry. There is no background polling.
+
+Open **Granska & dela rapport** to inspect the anonymized API v1 JSON.
+The preview excludes unrecognized extension fields and session details.
+**Kopiera** copies that text to the system clipboard. On Android,
+**Dela** opens the share sheet so you can choose a recipient. The app
+never uploads the report automatically.
 
 ## Probe the network in a debug build
 
