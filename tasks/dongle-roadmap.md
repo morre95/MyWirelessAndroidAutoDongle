@@ -22,8 +22,9 @@ Vi skriver egen kod i projektet. [aa-proxy-rs vid 8fc0b9e](https://github.com/aa
 | --- | --- | --- |
 | [Etapp 1](../docs/hardware-validation/stage1.md) | Separata testbilder för Pi Zero 2 W och Radxa ZERO 3W, diagnos, ljudprotokoll och verktyg för DHU. | Kör bänkprov och ljudjämförelse 1.9 på de ursprungliga bilderna. |
 | [Telefonval och USB 2.1–2.4](../docs/hardware-validation/stage2.md) | Kod och automatiska tester i en separat testversion. Båda försöken är avstängda från början. | Efter 1.9 provar vi ett val i taget med två telefoner och båda korten. 2.5 och 2.6 väntar på mätresultat. |
-| [Rapport 3.1–3.2](../docs/admin-api.md) | Lokal rapport, frivillig incidentlagring, delade testfall och en fristående webbvisare. | Kontrollera verkliga loggar och resursåtgång. Ägarregistrering och tjänst för administration återstår. |
-| [Nätprov 3.3 och prototyp 5.1](../apps/dongle_admin/README.md) | Flutter visar simulerade data. En lokal testserver kan köras på utvecklingsdatorn. | Mät lokal åtkomst från riktiga Android-telefoner. Koppling till en riktig dongel kräver 3.4 och 3.5. |
+| [Rapport 3.1–3.2](../docs/admin-api.md) | Lokal rapport, frivillig incidentlagring, delade testfall och en fristående webbvisare. | Kontrollera verkliga loggar och resursåtgång. |
+| [Nätprov 3.3 och prototyp 5.1](../apps/dongle_admin/README.md) | Flutter visar simulerade data. En lokal testserver kan köras på utvecklingsdatorn. | Mät lokal åtkomst från riktiga Android-telefoner. |
+| [Ägarregistrering, TLS-tjänst och app 3.4–3.6, 5.2–5.3](../docs/admin-api.md) | SD-kortsverktyg (`tools/admin_provision.py`), frivilligt paket `aawg-admin` (avstängt vid normal start), lokal webbpanel med serviceläge/export samt Flutter med guidad registrering, certifikatpinning (SHA-256, datum, IP-SAN), Android Keystore och granskningsbar rapportdelning. | Verifiera på fysiskt kort (resursåtgång, FAT-rättigheter, tillfälligt servicenät), riktig Android-telefon (Keystore, delning, nätåtkomst) och verifierad webbläsartillit (webbläget över HTTPS förblir experimentellt tills provat). |
 
 ## Arbetsordning
 

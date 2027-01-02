@@ -43,7 +43,10 @@ class AdminState {
     using Clock = std::chrono::steady_clock;
     struct Session {
         std::string hash;
-        int64_t expires;
+        int64_t issued_at = 0;
+        int64_t expires = 0;
+        int64_t lifetime = 0;
+        std::string boot_id;
         Clock::time_point deadline;
     };
     const Config &config;
@@ -52,14 +55,20 @@ class AdminState {
     std::set<std::string> consumed, revoked;
     std::vector<Session> sessions;
     std::string device, fingerprint, pending, salt, code_hash;
+    std::string current_boot_id, pending_boot_id, lockout_boot_id;
     int iterations = 0, failures = 0;
-    int64_t pending_until = 0, locked_until = 0;
+    int64_t identity_gen = 0;
+    int64_t pending_started_at = 0, pending_until = 0, pending_lifetime = 0;
+    int64_t lockout_started_at = 0, locked_until = 0, lockout_lifetime = 0;
     Clock::time_point window_end{}, lock_end{};
     bool healthy = true;
+    bool state_dirty = false;
 
     void restore(const std::string &data);
     void save();
     void close_window();
-    void prune_sessions();
+    bool prune_sessions();
     std::string identity_fields() const;
+    std::string cert_name(int64_t gen) const;
+    std::string key_name(int64_t gen) const;
 };

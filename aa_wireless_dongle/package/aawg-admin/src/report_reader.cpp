@@ -2,6 +2,7 @@
 #include "admin_state.h"
 #include "json.h"
 
+#include <climits>
 #include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
@@ -64,12 +65,40 @@ std::string run_report(const std::string &command) {
 }
 } // namespace
 
+namespace {
+void validate_report(const Json &doc) {
+    if (doc.type != Json::Object) throw std::invalid_argument("report must be object");
+    doc.at("api_version").number(1, 1);
+    for (const auto &cap : doc.at("capabilities").array()) cap.str();
+    const auto &status = doc.at("status");
+    if (status.type != Json::Object) throw std::invalid_argument("status must be object");
+    status.at("state").str();
+    if (auto it = status.fields.find("attempt"); it != status.fields.end())
+        it->second.number(0, INT64_MAX);
+    if (auto it = status.fields.find("elapsed_ms"); it != status.fields.end())
+        it->second.number(0, INT64_MAX);
+    const auto &events = doc.at("events").array();
+    if (events.size() > 32) throw std::invalid_argument("too many events");
+    for (const auto &event : events) {
+        if (event.type != Json::Object) throw std::invalid_argument("event must be object");
+        event.at("attempt").number(0, INT64_MAX);
+        event.at("elapsed_ms").number(0, INT64_MAX);
+        event.at("step").str();
+        if (auto it = event.fields.find("code"); it != event.fields.end())
+            it->second.number(INT64_MIN, INT64_MAX);
+    }
+    if (auto it = doc.fields.find("metrics"); it != doc.fields.end()) {
+        if (it->second.type != Json::Object) throw std::invalid_argument("metrics must be object");
+    }
+}
+} // namespace
+
 std::string read_report(const Config &config) {
     try {
         auto data = config.report_file.empty() ? run_report(config.report_cmd)
                                                : read_file(config.report_file, limit);
-        if (data.empty() || data.front() != '{') return {};
-        Json::parse(data).at("api_version").number(1, 1);
+        if (data.empty()) return {};
+        validate_report(Json::parse(data));
         return data;
     } catch (const std::exception &) {
         return {};

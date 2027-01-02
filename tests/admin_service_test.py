@@ -5,6 +5,7 @@ import hashlib
 from http.client import HTTPSConnection
 import json
 from pathlib import Path
+import socket
 import ssl
 import stat
 import subprocess
@@ -369,6 +370,83 @@ exec cat active.json
             self.assertEqual(json.loads(data)['error'], 'report_unavailable')
             slow.unlink()
             self.assert_report(token)
+
+    def test_report_validation_rejects_incomplete_json_and_accepts_leading_space(self):
+        self.provision()
+        report_file = self.root / 'dynamic-report.json'
+        report_file.write_bytes(b'  \n' + ACTIVE.read_bytes() + b'\n')
+        with self.serving(report=report_file):
+            token = self.enroll()['token']
+            data, _ = self.request('GET', REPORT, 200, token=token)
+            self.assertEqual(json.loads(data), json.loads(ACTIVE.read_text()))
+
+            bad_payloads = [
+                '{"api_version":1}',
+                '{"api_version":1,"capabilities":[3],"status":{"state":"active"},"events":[]}',
+                '{"api_version":1,"capabilities":["report"],"status":{},"events":[]}',
+                '{"api_version":1,"capabilities":["report"],"status":{"state":"active"},'
+                '"events":[{"attempt":-1,"elapsed_ms":0,"step":"begin"}]}',
+                json.dumps({
+                    'api_version': 1, 'capabilities': ['report'],
+                    'status': {'state': 'active'},
+                    'events': [{'attempt': 1, 'elapsed_ms': i, 'step': 'begin'} for i in range(33)],
+                }),
+            ]
+            for payload in bad_payloads:
+                with self.subTest(payload=payload[:60]):
+                    report_file.write_text(payload)
+                    body, _ = self.request('GET', REPORT, 503, token=token)
+                    self.assertEqual(json.loads(body)['error'], 'report_unavailable')
+
+    def test_clock_rollback_and_excessive_pbkdf2_rejected(self):
+        self.provision()
+        with self.serving():
+            token = self.enroll()['token']
+            self.assert_report(token)
+        # Simulate clock rollback: issued_at in the future and inflated remaining TTL.
+        state_path = self.state / 'state.json'
+        saved = json.loads(state_path.read_text())
+        self.assertEqual(len(saved['sessions']), 1)
+        saved['sessions'][0]['issued_at'] = int(time.time()) + 5000
+        saved['sessions'][0]['expires_at'] = int(time.time()) + 8600
+        state_path.write_text(json.dumps(saved))
+        # Daemon must drop the rolled-back session and refuse to listen in --service-mode.
+        self.assert_disabled('--service-mode')
+        self.assertEqual(json.loads(state_path.read_text())['sessions'], [])
+
+        # Excessive PBKDF2 iterations must fail startup validation.
+        self.provision()
+        card = json.loads((self.boot / 'aawg-admin-enroll.json').read_text())
+        card['code_iterations'] = 10_000_000
+        (self.boot / 'aawg-admin-enroll.json').write_text(json.dumps(card))
+        bad = subprocess.run(self.command(), capture_output=True, timeout=5)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_http_grammar_requires_host_and_rejects_control_chars(self):
+        self.provision()
+        with self.serving():
+            for raw in [
+                b'GET /api/v1/info HTTP/1.1\r\n\r\n',
+                b'GET /api/v1/info HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Test: bad\x07val\r\n\r\n',
+            ]:
+                with self.subTest(raw=raw):
+                    with socket.create_connection(('127.0.0.1', self.port), timeout=5) as sock:
+                        with self.tls.wrap_socket(sock, server_hostname='127.0.0.1') as tls:
+                            tls.sendall(raw)
+                            reply = b''
+                            while chunk := tls.recv(4096):
+                                reply += chunk
+                    self.assertTrue(reply.startswith(b'HTTP/1.1 400 '), reply[:40])
+
+    def test_size_optimized_build_succeeds(self):
+        out = self.root / 'aawg-admin-os'
+        subprocess.run(
+            ['g++', '-Os', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+             *(str(p) for p in sorted(SRC.glob('*.cpp'))),
+             '-lssl', '-lcrypto', '-lpthread', '-o', str(out)],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertTrue(out.exists())
 
 
 if __name__ == '__main__':

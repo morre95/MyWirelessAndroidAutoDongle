@@ -30,8 +30,9 @@ Test** on the phone. The bundled scenarios work without a network.
 
 With the locked packages and Flutter artifacts cached, use
 `flutter pub get --offline`, then `flutter analyze --no-pub` and
-`flutter test --no-pub`. The current Android manifests grant network access
-in debug and profile builds only. Use the debug APK for device testing.
+`flutter test --no-pub`. The main Android manifest grants `INTERNET` for
+local HTTPS dongle access, while cleartext HTTP remains enabled in debug
+builds only.
 
 ## Connect a dongle
 

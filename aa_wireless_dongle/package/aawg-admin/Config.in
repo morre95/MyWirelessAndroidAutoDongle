@@ -1,5 +1,6 @@
 config BR2_PACKAGE_AAWG_ADMIN
 	bool "aawg-admin"
+	depends on BR2_PACKAGE_AAWG
 	depends on BR2_INSTALL_LIBSTDCPP
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	depends on BR2_USE_MMU # fork

@@ -113,6 +113,23 @@ class ProvisionTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(self.card.read_bytes(), before)
 
+    def test_reused_cert_requires_matching_ip_san_and_export_cert_omits_key(self):
+        exported = self.boot / 'public.pem'
+        summary, record = self.enroll('--bind-ip', '127.0.0.1', '--export-cert', exported)
+        self.assertEqual(summary['cert_file'], str(exported))
+        self.assertEqual(exported.read_text(), record['cert_pem'])
+        self.assertNotIn('PRIVATE KEY', exported.read_text())
+
+        cert, key = self.boot / 'only-loopback.pem', self.boot / 'only-loopback.key'
+        cert.write_text(record['cert_pem'])
+        key.write_text(record['key_pem'])
+        before = self.card.read_bytes()
+        # Cert only has SAN IP:127.0.0.1; requesting 10.0.0.1 must fail.
+        result = self.command('enroll', '--bind-ip', '10.0.0.1',
+                              '--cert', cert, '--key', key, check=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(self.card.read_bytes(), before)
+
     def test_revocation_replaces_enrollment_with_unique_private_record(self):
         self.enroll()
         ids = set()

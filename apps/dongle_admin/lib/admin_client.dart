@@ -1,10 +1,101 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'enrollment.dart';
 import 'report.dart';
 import 'sha256.dart';
+
+// Strict ASN.1 DER reader for checking X.509 IPv4 Subject Alternative Names.
+({int tag, int contentStart, int next})? _readDerTlv(
+  Uint8List der,
+  int offset,
+  int limit,
+) {
+  if (offset + 2 > limit) return null;
+  final tag = der[offset];
+  var pos = offset + 1;
+  final firstLen = der[pos++];
+  int length;
+  if ((firstLen & 0x80) == 0) {
+    length = firstLen;
+  } else {
+    final octets = firstLen & 0x7f;
+    if (octets == 0 || octets > 4 || pos + octets > limit) return null;
+    length = 0;
+    for (var i = 0; i < octets; i++) {
+      length = (length << 8) | der[pos++];
+    }
+  }
+  if (pos + length > limit) return null;
+  return (tag: tag, contentStart: pos, next: pos + length);
+}
+
+bool certHasIpv4San(Uint8List der, String host) {
+  final ip = InternetAddress.tryParse(host);
+  if (ip == null || ip.type != InternetAddressType.IPv4) return false;
+  final target = ip.rawAddress;
+
+  final cert = _readDerTlv(der, 0, der.length);
+  if (cert == null || cert.tag != 0x30 || cert.next != der.length) return false;
+  final tbs = _readDerTlv(der, cert.contentStart, cert.next);
+  if (tbs == null || tbs.tag != 0x30) return false;
+
+  // Walk TBSCertificate children to find explicit context-specific [3] extensions.
+  var pos = tbs.contentStart;
+  while (pos < tbs.next) {
+    final field = _readDerTlv(der, pos, tbs.next);
+    if (field == null) return false;
+    if (field.tag == 0xa3) {
+      final exts = _readDerTlv(der, field.contentStart, field.next);
+      if (exts == null || exts.tag != 0x30) return false;
+      var extPos = exts.contentStart;
+      while (extPos < exts.next) {
+        final ext = _readDerTlv(der, extPos, exts.next);
+        if (ext == null || ext.tag != 0x30) return false;
+        final oid = _readDerTlv(der, ext.contentStart, ext.next);
+        if (oid == null || oid.tag != 0x06) return false;
+        // OID 2.5.29.17 (id-ce-subjectAltName) = 0x55 0x1d 0x11
+        final oidLen = oid.next - oid.contentStart;
+        if (oidLen == 3 &&
+            der[oid.contentStart] == 0x55 &&
+            der[oid.contentStart + 1] == 0x1d &&
+            der[oid.contentStart + 2] == 0x11) {
+          var nextField = _readDerTlv(der, oid.next, ext.next);
+          if (nextField == null) return false;
+          if (nextField.tag == 0x01) {
+            // Optional critical BOOLEAN.
+            nextField = _readDerTlv(der, nextField.next, ext.next);
+            if (nextField == null) return false;
+          }
+          if (nextField.tag != 0x04) return false;
+          final names = _readDerTlv(der, nextField.contentStart, nextField.next);
+          if (names == null || names.tag != 0x30) return false;
+          var namePos = names.contentStart;
+          while (namePos < names.next) {
+            final gn = _readDerTlv(der, namePos, names.next);
+            if (gn == null) return false;
+            if (gn.tag == 0x87 && gn.next - gn.contentStart == 4) {
+              if (der[gn.contentStart] == target[0] &&
+                  der[gn.contentStart + 1] == target[1] &&
+                  der[gn.contentStart + 2] == target[2] &&
+                  der[gn.contentStart + 3] == target[3]) {
+                return true;
+              }
+            }
+            namePos = gn.next;
+          }
+          return false;
+        }
+        extPos = ext.next;
+      }
+      return false;
+    }
+    pos = field.next;
+  }
+  return false;
+}
 
 sealed class AdminException implements Exception {
   const AdminException();
@@ -172,9 +263,15 @@ class DongleAdminClient {
           ..connectionTimeout = timeout
           ..autoUncompress = false
           ..badCertificateCallback = (cert, peerHost, peerPort) {
+            final now = DateTime.now().toUtc();
+            final validDates =
+                !now.isBefore(cert.startValidity.toUtc()) &&
+                !now.isAfter(cert.endValidity.toUtc());
             verified =
                 host == peerHost &&
                 port == peerPort &&
+                validDates &&
+                certHasIpv4San(cert.der, host) &&
                 constantTimeEquals(sha256Hex(cert.der), pin);
             if (!verified) mismatch = true;
             return verified;

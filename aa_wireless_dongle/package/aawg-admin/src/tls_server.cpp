@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <csignal>
 #include <fcntl.h>
@@ -19,9 +20,10 @@ using namespace std::chrono;
 using std::string;
 using Deadline = steady_clock::time_point;
 constexpr size_t request_limit = 4096;
-volatile std::sig_atomic_t stopping = 0;
+static_assert(std::atomic<bool>::is_always_lock_free);
+std::atomic<bool> stopping{false};
 
-void stop(int) { stopping = 1; }
+void stop(int) { stopping.store(true, std::memory_order_relaxed); }
 
 struct Request {
     string method, path, body;
@@ -36,9 +38,18 @@ string lower(string value) {
     return value;
 }
 
+bool has_ctl(const string &s, bool allow_tab) {
+    for (unsigned char c : s) {
+        if (c == 0x7f || (c < 0x20 && !(allow_tab && c == '\t'))) return true;
+    }
+    return false;
+}
+
 bool parse_headers(const string &block, Request &request) {
     auto line = block.find("\r\n");
-    std::istringstream first(block.substr(0, line));
+    string first_line = block.substr(0, line);
+    if (has_ctl(first_line, false)) return false;
+    std::istringstream first(first_line);
     string version, extra;
     if (!(first >> request.method >> request.path >> version) || version != "HTTP/1.1" ||
         first >> extra)
@@ -55,8 +66,13 @@ bool parse_headers(const string &block, Request &request) {
             name == "transfer-encoding")
             return false;
         string value = field.substr(split + 1);
-        value.erase(0, value.find_first_not_of(" \t"));
-        value.erase(value.find_last_not_of(" \t") + 1);
+        if (has_ctl(value, true)) return false;
+        auto first_non = value.find_first_not_of(" \t");
+        if (first_non == string::npos) {
+            value.clear();
+        } else {
+            value = value.substr(first_non, value.find_last_not_of(" \t") - first_non + 1);
+        }
         if (!request.headers.emplace(name, value).second) return false;
         if (name == "content-length") {
             auto end = value.data() + value.size();
@@ -64,6 +80,10 @@ bool parse_headers(const string &block, Request &request) {
             if (r.ec != std::errc{} || r.ptr != end) return false;
         }
     }
+    auto host = request.headers.find("host");
+    if (host == request.headers.end() || host->second.empty() ||
+        host->second.find_first_of(" \t/@") != string::npos)
+        return false;
     return true;
 }
 
@@ -132,7 +152,7 @@ string serialize(const Response &response) {
 // Never renew the handshake/request budget on partial progress.
 template <class Operation> int tls_io(SSL *ssl, Deadline deadline, Operation operation) {
     pollfd fd{SSL_get_fd(ssl), 0, 0};
-    while (!stopping && steady_clock::now() < deadline) {
+    while (!stopping.load(std::memory_order_relaxed) && steady_clock::now() < deadline) {
         ERR_clear_error();
         int n = operation();
         if (n > 0) return n;
@@ -250,7 +270,7 @@ void serve(const Config &config, AdminState &state, SSL_CTX *ctx) {
     // Futures join on destruction, before either state or the TLS context dies.
     std::array<std::future<void>, 8> workers;
     pollfd input{server.fd, POLLIN, 0};
-    while (!stopping) {
+    while (!stopping.load(std::memory_order_relaxed)) {
         int ready = poll(&input, 1, 200);
         if (ready < 0 && errno != EINTR) throw std::runtime_error("listener failed");
         if (ready <= 0) continue;

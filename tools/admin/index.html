@@ -235,7 +235,7 @@ byId('file').onchange = async event => {
 
 function servicePanel() {
   let token = null, identity = null, busy = false;
-  let closesAt = 0, lockedUntil = 0, lastFetch = 0, failed = false;
+  let closesAt = 0, lockedUntil = 0, sessionExpiresAt = 0, lastFetch = 0, failed = false;
   const error = byId('service-error');
   const code = byId('code');
   byId('mode').textContent = 'Diagnostik · Serviceläge';
@@ -244,23 +244,49 @@ function servicePanel() {
   byId('service-panel').hidden = false;
   byId('message').textContent = '';
 
+  function clearSession(reportMsg, errorMsg = '') {
+    token = null;
+    sessionExpiresAt = 0;
+    lastFetch = 0;
+    failed = false;
+    byId('last-fetch').hidden = true;
+    byId('stale').hidden = true;
+    clearReport(reportMsg);
+    byId('events').replaceChildren();
+    byId('status').replaceChildren();
+    byId('state').textContent = '';
+    error.textContent = errorMsg;
+  }
+
   function update() {
     const now = Date.now();
+    if (token && sessionExpiresAt > 0 && now >= sessionExpiresAt) {
+      clearSession('Behörigheten har gått ut.',
+                   'Behörigheten har gått ut. Registrera dongeln igen.');
+    }
     const wait = Math.ceil((lockedUntil - now) / 1000);
     const remaining = Math.ceil((closesAt - now) / 1000);
     const canEnroll = identity && wait <= 0 && remaining > 0;
     byId('enroll-form').hidden = !!token || !canEnroll;
     byId('reload-info').hidden = !!token || !!canEnroll || wait > 0;
     byId('session').hidden = !token;
-    if (token) byId('window').textContent = 'Inloggad för att läsa rapporter.';
+    if (token) {
+      const left = sessionExpiresAt > 0 ? Math.max(0, Math.ceil((sessionExpiresAt - now) / 1000)) : 0;
+      byId('window').textContent = left > 0
+        ? 'Inloggad för att läsa rapporter (' + left + ' s kvar).'
+        : 'Inloggad för att läsa rapporter.';
+    }
     else if (wait > 0) byId('window').textContent = 'Registreringen är låst. Vänta ' + wait + ' s.';
     else if (canEnroll) byId('window').textContent = 'Registreringen är öppen i ' + remaining + ' s till.';
     else byId('window').textContent = identity ? 'Registreringen är stängd. Förbered SD-kortet igen.' : 'Enhetsinformation saknas.';
-    if (lastFetch) {
+    if (token && lastFetch) {
       const age = Math.max(0, Math.floor((now - lastFetch) / 1000));
       byId('last-fetch').hidden = false;
       byId('last-fetch').textContent = 'Senast hämtad ' + new Date(lastFetch).toLocaleTimeString('sv-SE') + ' · ' + age + ' s sedan';
       byId('stale').hidden = !failed && age < 60 && now >= lastFetch;
+    } else {
+      byId('last-fetch').hidden = true;
+      byId('stale').hidden = true;
     }
   }
 
@@ -324,6 +350,11 @@ function servicePanel() {
         typeof data.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(data.fingerprint_sha256) ||
         !number(data.enrollment_remaining_s) || !number(data.lockout_remaining_s) ||
         typeof data.locked_out !== 'boolean' || typeof data.enrollment_open !== 'boolean') throw new Error();
+    if (identity && (identity.device_id !== data.device_id ||
+        identity.fingerprint_sha256 !== data.fingerprint_sha256)) {
+      clearSession('Ny enhetsidentitet upptäckt.',
+                   'Dongelns identitet har ändrats. Registrera igen.');
+    }
     identity = data;
     byId('identity').hidden = false;
     byId('device-id').textContent = 'Enhets-ID · ' + data.device_id;
@@ -333,11 +364,15 @@ function servicePanel() {
   }
 
   async function refresh() {
+    if (!token || (sessionExpiresAt > 0 && Date.now() >= sessionExpiresAt)) {
+      clearSession('Behörigheten har gått ut.',
+                   'Behörigheten har gått ut. Registrera dongeln igen.');
+      return;
+    }
     const {status, data} = await request('report');
     if (status === 401) {
-      token = null;
-      failed = true;
-      error.textContent = 'Behörigheten har gått ut eller återkallats. Registrera dongeln igen.';
+      clearSession('Behörigheten har gått ut eller återkallats.',
+                   'Behörigheten har gått ut eller återkallats. Registrera dongeln igen.');
       return;
     }
     if (status !== 200) {
@@ -367,8 +402,10 @@ function servicePanel() {
       lockedUntil = Date.now() + data.retry_after * 1000;
     } else if (status === 200 && data.api_version === 1 && data.device_id === identity.device_id &&
                data.fingerprint_sha256 === identity.fingerprint_sha256 &&
+               number(data.expires_in) && data.expires_in > 0 &&
                typeof data.token === 'string' && /^[0-9a-f]{64}$/i.test(data.token)) {
       token = data.token;
+      sessionExpiresAt = Date.now() + data.expires_in * 1000;
       closesAt = 0;
       await refresh();
     } else {
@@ -377,18 +414,14 @@ function servicePanel() {
   }
 
   async function logout() {
+    let err = '';
     try {
       const {status} = await request('logout', 'POST');
       if (status !== 204 && status !== 401) throw new Error();
     } catch {
-      error.textContent = 'Lokalt utloggad. Dongeln kunde inte bekräfta utloggningen.';
+      err = 'Lokalt utloggad. Dongeln kunde inte bekräfta utloggningen.';
     } finally {
-      token = null;
-      lastFetch = 0;
-      clearReport('Utloggad.');
-      byId('events').replaceChildren();
-      byId('status').replaceChildren();
-      byId('state').textContent = '';
+      clearSession('Utloggad.', err);
     }
   }
 

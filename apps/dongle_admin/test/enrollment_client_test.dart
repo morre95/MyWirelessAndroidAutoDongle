@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -667,4 +668,79 @@ void _widgetTests() {
     expect(find.text('Anslut en dongel'), findsOneWidget);
     expect(find.text('Ansluten'), findsNothing);
   });
+
+  test('pinned certificate check rejects wrong IP SAN even when pin matches', () async {
+    final dir = Directory.systemTemp.createTempSync('dongle-san-test-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final key = File('${dir.path}/key.pem');
+    final cert = File('${dir.path}/cert.pem');
+    final genKey = Process.runSync('openssl', [
+      'genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256',
+      '-out', key.path,
+    ]);
+    expect(genKey.exitCode, 0);
+    final genCert = Process.runSync('openssl', [
+      'req', '-new', '-x509', '-sha256', '-days', '30',
+      '-key', key.path, '-out', cert.path,
+      '-subj', '/CN=WirelessAA-$_id',
+      '-addext', 'subjectAltName=IP:10.0.0.1',
+    ]);
+    expect(genCert.exitCode, 0);
+    final der = Process.runSync(
+      'openssl',
+      ['x509', '-in', cert.path, '-outform', 'DER'],
+      stdoutEncoding: null,
+    ).stdout as List<int>;
+    final pin = sha256Hex(der);
+    final ctx = SecurityContext()
+      ..useCertificateChain(cert.path)
+      ..usePrivateKey(key.path);
+    final server = await HttpServer.bindSecure(
+      InternetAddress.loopbackIPv4,
+      0,
+      ctx,
+    );
+    addTearDown(() => server.close(force: true));
+    server.listen((req) async {
+      req.response
+        ..statusCode = 200
+        ..headers.contentType = ContentType.json
+        ..write('{}');
+      await req.response.close();
+    });
+    const client = DongleAdminClient();
+    await expectLater(
+      client.fetchInfo('127.0.0.1', server.port, pin),
+      throwsA(isA<IdentityMismatchException>()),
+    );
+  });
+
+  testWidgets('disposing DeviceView mid-enrollment still persists credential', (
+    tester,
+  ) async {
+    final completer = Completer<EnrolledDevice>();
+    final store = InMemoryCredentialStore();
+    final client = _DelayedEnrollClient(completer);
+    await openDevice(tester, store, client);
+    await tester.enterText(find.byType(TextField), _uri());
+    await tester.pumpAndSettle();
+    final enrollButton = find.text('Anslut och registrera');
+    await tester.ensureVisible(enrollButton);
+    await tester.pumpAndSettle();
+    await tester.tap(enrollButton);
+    await tester.pump();
+    // Dispose DeviceView while enroll() is still in flight.
+    await tester.pumpWidget(const SizedBox.shrink());
+    completer.complete(_device());
+    await tester.pumpAndSettle();
+    expect((await store.load())?.token, _token);
+  });
+}
+
+class _DelayedEnrollClient extends _WidgetClient {
+  _DelayedEnrollClient(this.completer);
+  final Completer<EnrolledDevice> completer;
+
+  @override
+  Future<EnrolledDevice> enroll(EnrollmentBundle bundle) => completer.future;
 }

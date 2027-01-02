@@ -156,7 +156,7 @@ const std::string &Json::str() const {
 
 int64_t Json::number(int64_t min, int64_t max) const {
     require(type == Number);
-    int64_t n;
+    int64_t n = 0;
     auto end = text.data() + text.size();
     auto r = std::from_chars(text.data(), end, n);
     require(r.ec == std::errc{} && r.ptr == end && n >= min && n <= max);

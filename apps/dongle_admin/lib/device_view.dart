@@ -81,17 +81,20 @@ class _DeviceViewState extends State<DeviceView> {
   }
 
   Future<void> _enroll(EnrollmentBundle bundle) async {
+    final store = widget.store;
+    final client = widget.client;
     setState(() {
       warning = null;
       busy = true;
     });
     try {
-      final enrolled = await widget.client.enroll(bundle);
-      if (!mounted) return;
+      final enrolled = await client.enroll(bundle);
       try {
-        await widget.store.save(enrolled);
+        await store.save(enrolled);
       } catch (_) {
-        await _revoke(enrolled);
+        try {
+          await client.logout(enrolled);
+        } catch (_) {}
         rethrow;
       }
       if (!mounted) return;

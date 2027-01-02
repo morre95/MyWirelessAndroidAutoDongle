@@ -24,7 +24,13 @@ case "$1" in
 	stop)
 		[ -f "$PIDFILE" ] || exit 0
 		start-stop-daemon -K -q -p "$PIDFILE" -x "/usr/bin/$DAEMON" || :
+		tries=0
 		while start-stop-daemon -K -t -q -p "$PIDFILE" -x "/usr/bin/$DAEMON"; do
+			tries=$((tries + 1))
+			if [ "$tries" -ge 10 ]; then
+				echo "Failed to stop $DAEMON" >&2
+				exit 1
+			fi
 			sleep 1
 		done
 		rm -f "$PIDFILE"

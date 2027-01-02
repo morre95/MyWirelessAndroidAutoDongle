@@ -22,9 +22,32 @@ using std::to_string;
 namespace {
 constexpr size_t state_limit = 128 * 1024;
 constexpr size_t card_limit = 32 * 1024;
+constexpr int min_pbkdf2_iterations = 100000;
+constexpr int max_pbkdf2_iterations = 600000;
+constexpr int64_t min_trustworthy_epoch = 1700000000; // 2023-11-14 UTC
 
 void check(bool ok, const char *reason) {
     if (!ok) throw std::runtime_error(reason);
+}
+
+string read_boot_id() {
+    try {
+        auto id = read_file("/proc/sys/kernel/random/boot_id", 64);
+        while (!id.empty() && (id.back() == '\n' || id.back() == '\r' || id.back() == ' '))
+            id.pop_back();
+        if (id.size() > 64 || id.find_first_not_of("0123456789abcdefABCDEF-") != string::npos)
+            return {};
+        return id;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+string checked_boot_id(const Json &v) {
+    const string &s = v.str();
+    check(s.size() <= 64 && s.find_first_not_of("0123456789abcdefABCDEF-") == string::npos,
+          "invalid boot_id field");
+    return s;
 }
 
 string hex(const unsigned char *data, size_t size) {
@@ -109,7 +132,16 @@ bool private_ip(const string &ip) {
     return n == 0x7f000001 || n >> 24 == 10 || n >> 20 == 0xac1 || n >> 16 == 0xc0a8;
 }
 
-AdminState::AdminState(const Config &cfg) : config(cfg), dir(-1) {}
+AdminState::AdminState(const Config &cfg)
+    : config(cfg), dir(-1), current_boot_id(read_boot_id()) {}
+
+string AdminState::cert_name(int64_t gen) const {
+    return gen > 0 ? "cert." + to_string(gen) + ".pem" : "cert.pem";
+}
+
+string AdminState::key_name(int64_t gen) const {
+    return gen > 0 ? "key." + to_string(gen) + ".pem" : "key.pem";
+}
 
 void AdminState::drop_privileges() {
     if (config.user.empty() || geteuid() != 0) return;
@@ -121,13 +153,19 @@ void AdminState::drop_privileges() {
           "cannot drop privileges");
 }
 
-void AdminState::prune_sessions() {
+bool AdminState::prune_sessions() {
     auto now = Clock::now();
     auto wall = time(nullptr);
-    sessions.erase(
-        std::remove_if(sessions.begin(), sessions.end(),
-                       [&](const Session &s) { return s.deadline <= now || s.expires <= wall; }),
-        sessions.end());
+    auto before = sessions.size();
+    sessions.erase(std::remove_if(sessions.begin(), sessions.end(),
+                                  [&](const Session &s) {
+                                      if (s.deadline <= now || s.expires <= wall) return true;
+                                      if (wall < s.issued_at) return true;
+                                      if (s.expires - wall > s.lifetime) return true;
+                                      return false;
+                                  }),
+                   sessions.end());
+    return sessions.size() != before;
 }
 
 void AdminState::restore(const string &data) {
@@ -137,6 +175,8 @@ void AdminState::restore(const string &data) {
         consumed.insert(checked_hex(id, 32));
     for (const auto &id : state.at("processed_revocation_ids").array())
         revoked.insert(checked_hex(id, 32));
+    if (auto it = state.fields.find("identity_gen"); it != state.fields.end())
+        identity_gen = it->second.number(0, INT64_MAX - 1);
     if (state.at("device_id").str().empty()) return;
     device = checked_hex(state.at("device_id"), 16);
     fingerprint = checked_hex(state.at("fingerprint_sha256"), 64);
@@ -144,22 +184,82 @@ void AdminState::restore(const string &data) {
     check(private_ip(ip), "invalid saved bind address");
     port = state.at("port").number(1, 65535);
     const auto now = time(nullptr);
-    auto deadline = [&](int64_t timestamp) {
-        int64_t left = timestamp - now;
-        return Clock::now() + seconds(left > 0 && left <= INT_MAX ? left : 0);
-    };
+
     if (!state.at("pending_id").str().empty()) {
         pending = checked_hex(state.at("pending_id"), 32);
         pending_until = state.at("pending_until").number(0, INT64_MAX);
+        if (auto it = state.fields.find("pending_started_at"); it != state.fields.end())
+            pending_started_at = it->second.number(0, INT64_MAX);
+        if (auto it = state.fields.find("pending_lifetime"); it != state.fields.end())
+            pending_lifetime = it->second.number(0, 1800);
+        if (auto it = state.fields.find("pending_boot_id"); it != state.fields.end())
+            pending_boot_id = checked_boot_id(it->second);
+        bool boot_changed = !pending_boot_id.empty() && !current_boot_id.empty() &&
+                            pending_boot_id != current_boot_id;
+        int64_t left = pending_until - now;
+        if (boot_changed || pending_started_at <= 0 || now < pending_started_at || left <= 0 ||
+            (pending_lifetime > 0 && left > pending_lifetime)) {
+            close_window();
+            state_dirty = true;
+        }
     }
+
     failures = state.at("failures").number(0, INT_MAX - 1);
     locked_until = state.at("locked_until").number(0, INT64_MAX);
-    lock_end = deadline(locked_until);
+    if (auto it = state.fields.find("lockout_started_at"); it != state.fields.end())
+        lockout_started_at = it->second.number(0, INT64_MAX);
+    if (auto it = state.fields.find("lockout_lifetime"); it != state.fields.end())
+        lockout_lifetime = it->second.number(0, 86400);
+    if (auto it = state.fields.find("lockout_boot_id"); it != state.fields.end())
+        lockout_boot_id = checked_boot_id(it->second);
+    if (locked_until > 0) {
+        int64_t cap = lockout_lifetime > 0 ? lockout_lifetime : config.lockout_seconds;
+        int64_t left = locked_until - now;
+        if (lockout_started_at > 0 && now < lockout_started_at) {
+            left = cap;
+            lockout_started_at = now;
+            locked_until = now + cap;
+            state_dirty = true;
+        } else if (left > cap) {
+            left = cap;
+            locked_until = now + cap;
+            state_dirty = true;
+        }
+        if (left > 0) {
+            lock_end = Clock::now() + seconds(left);
+        } else {
+            locked_until = 0;
+            lockout_started_at = 0;
+            lockout_lifetime = 0;
+            lockout_boot_id.clear();
+            lock_end = {};
+            state_dirty = true;
+        }
+    }
+
     for (const auto &s : state.at("sessions").array()) {
         int64_t expiry = s.at("expires_at").number(0, INT64_MAX);
-        sessions.push_back({checked_hex(s.at("token_hash"), 64), expiry, deadline(expiry)});
+        auto issued_it = s.fields.find("issued_at");
+        auto life_it = s.fields.find("lifetime_s");
+        auto boot_it = s.fields.find("boot_id");
+        if (issued_it == s.fields.end() || life_it == s.fields.end()) {
+            state_dirty = true;
+            continue;
+        }
+        int64_t issued = issued_it->second.number(0, INT64_MAX);
+        int64_t life = life_it->second.number(1, 86400);
+        string sboot = boot_it != s.fields.end() ? checked_boot_id(boot_it->second) : "";
+        bool boot_changed = !sboot.empty() && !current_boot_id.empty() && sboot != current_boot_id;
+        bool clock_untrustworthy = issued < min_trustworthy_epoch || now < min_trustworthy_epoch;
+        int64_t left = expiry - now;
+        if (now < issued || left <= 0 || left > life || (boot_changed && clock_untrustworthy)) {
+            state_dirty = true;
+            continue;
+        }
+        sessions.push_back({checked_hex(s.at("token_hash"), 64), issued, expiry, life, sboot,
+                            Clock::now() + seconds(left)});
     }
-    prune_sessions();
+    if (prune_sessions()) state_dirty = true;
 }
 
 string AdminState::identity_fields() const {
@@ -167,32 +267,47 @@ string AdminState::identity_fields() const {
 }
 
 void AdminState::save() {
-    // Strings interpolated here are validated hex or canonical IPv4 only.
+    // Strings interpolated here are validated hex, boot_id or canonical IPv4 only.
     healthy = false;
     std::ostringstream out;
-    out << "{\"schema_version\":1," << identity_fields() << ",\"bind_ip\":\"" << ip
-        << "\",\"port\":" << port << ",\"consumed_enrollment_ids\":" << ids(consumed)
+    out << "{\"schema_version\":1,\"identity_gen\":" << identity_gen << ',' << identity_fields()
+        << ",\"bind_ip\":\"" << ip << "\",\"port\":" << port
+        << ",\"consumed_enrollment_ids\":" << ids(consumed)
         << ",\"processed_revocation_ids\":" << ids(revoked) << ",\"pending_id\":\"" << pending
-        << "\",\"pending_until\":" << pending_until << ",\"failures\":" << failures
-        << ",\"locked_until\":" << locked_until << ",\"sessions\":[";
+        << "\",\"pending_started_at\":" << pending_started_at
+        << ",\"pending_until\":" << pending_until << ",\"pending_lifetime\":" << pending_lifetime
+        << ",\"pending_boot_id\":\"" << pending_boot_id << "\",\"failures\":" << failures
+        << ",\"lockout_started_at\":" << lockout_started_at
+        << ",\"locked_until\":" << locked_until << ",\"lockout_lifetime\":" << lockout_lifetime
+        << ",\"lockout_boot_id\":\"" << lockout_boot_id << "\",\"sessions\":[";
     for (size_t i = 0; i < sessions.size(); ++i) {
         if (i) out << ',';
         out << "{\"token_hash\":\"" << sessions[i].hash
-            << "\",\"expires_at\":" << sessions[i].expires << '}';
+            << "\",\"issued_at\":" << sessions[i].issued_at
+            << ",\"expires_at\":" << sessions[i].expires
+            << ",\"lifetime_s\":" << sessions[i].lifetime
+            << ",\"boot_id\":\"" << sessions[i].boot_id << "\"}";
     }
     out << "]}\n";
     check(out.str().size() <= state_limit, "state full");
     atomic_write(dir.fd, "state.json", out.str());
+    state_dirty = false;
     healthy = true;
 }
 
 void AdminState::close_window() {
     if (!pending.empty()) consumed.insert(pending);
     pending.clear();
+    pending_started_at = 0;
     pending_until = 0;
+    pending_lifetime = 0;
+    pending_boot_id.clear();
     window_end = {};
     failures = 0;
+    lockout_started_at = 0;
     locked_until = 0;
+    lockout_lifetime = 0;
+    lockout_boot_id.clear();
     lock_end = {};
 }
 
@@ -219,6 +334,8 @@ bool AdminState::initialize(SSL_CTX *ctx) {
                 sessions.clear();
                 close_window();
                 save();
+            } else if (state_dirty) {
+                save();
             }
             return false;
         }
@@ -230,7 +347,7 @@ bool AdminState::initialize(SSL_CTX *ctx) {
         check(private_ip(bind), "invalid bind address");
         int new_port = record.at("port").number(1, 65535);
         int window = record.at("window_seconds").number(60, 1800);
-        iterations = record.at("code_iterations").number(100000, INT_MAX);
+        iterations = record.at("code_iterations").number(min_pbkdf2_iterations, max_pbkdf2_iterations);
         salt = decode(record.at("code_salt_hex"), 16);
         code_hash = decode(record.at("code_hash_hex"), 32);
         const auto &cert = record.at("cert_pem").str();
@@ -241,18 +358,34 @@ bool AdminState::initialize(SSL_CTX *ctx) {
             if (id != pending) {
                 close_window();
                 pending = id;
+                pending_started_at = now;
                 pending_until = now + window;
+                pending_lifetime = window;
+                pending_boot_id = current_boot_id;
             }
             auto left = pending_until - now;
-            if (left > 0 && left <= window) {
+            bool boot_ok = pending_boot_id.empty() || current_boot_id.empty() ||
+                           pending_boot_id == current_boot_id;
+            if (boot_ok && now >= pending_started_at && left > 0 && left <= window) {
                 if (device != new_device || fingerprint != fp) sessions.clear();
                 device = new_device;
                 fingerprint = fp;
                 ip = bind;
                 port = new_port;
+                int64_t prev_gen = identity_gen;
+                int64_t next_gen = prev_gen + 1;
+                atomic_write(dir.fd, cert_name(next_gen), cert);
+                atomic_write(dir.fd, key_name(next_gen), key);
+                identity_gen = next_gen;
+                save();
+                // Keep convenience copies for offline --cert/--key reuse; the daemon
+                // always loads the generation committed in state.json.
                 atomic_write(dir.fd, "cert.pem", cert);
                 atomic_write(dir.fd, "key.pem", key);
-                save();
+                if (prev_gen > 0) {
+                    unlinkat(dir.fd, cert_name(prev_gen).c_str(), 0);
+                    unlinkat(dir.fd, key_name(prev_gen).c_str(), 0);
+                }
                 window_end = Clock::now() + seconds(left);
                 return true;
             }
@@ -260,9 +393,10 @@ bool AdminState::initialize(SSL_CTX *ctx) {
             save();
         }
     }
+    if (state_dirty) save();
     if (!config.service_mode || sessions.empty()) return false;
-    load_identity(ctx, read_file(path + "cert.pem", card_limit),
-                  read_file(path + "key.pem", card_limit), fingerprint);
+    load_identity(ctx, read_file(path + cert_name(identity_gen), card_limit),
+                  read_file(path + key_name(identity_gen), card_limit), fingerprint);
     return true;
 }
 
@@ -278,14 +412,10 @@ Response AdminState::info() {
 }
 
 Response AdminState::enroll(const string &body) {
-    std::lock_guard<std::mutex> guard(mutex);
-    auto locked = [](int seconds) -> Response {
+    auto locked_response = [](int seconds) -> Response {
         return {429, "{\"error\":\"locked_out\",\"retry_after\":" + to_string(seconds) + "}",
                 seconds};
     };
-    check(healthy, "state unavailable");
-    if (int retry = remaining(lock_end)) return locked(retry);
-    if (!remaining(window_end)) return {403, R"({"error":"enrollment_closed"})"};
 
     string code;
     try {
@@ -296,19 +426,46 @@ Response AdminState::enroll(const string &body) {
     } catch (const std::exception &) {
         return {400, R"({"error":"invalid_request"})"};
     }
+
+    string snap_pending, snap_salt, snap_hash;
+    int snap_iterations = 0;
+    {
+        std::lock_guard<std::mutex> guard(mutex);
+        check(healthy, "state unavailable");
+        if (int retry = remaining(lock_end)) return locked_response(retry);
+        if (!remaining(window_end)) return {403, R"({"error":"enrollment_closed"})"};
+        snap_pending = pending;
+        snap_salt = salt;
+        snap_hash = code_hash;
+        snap_iterations = iterations;
+    }
+
+    // Run PBKDF2 outside the shared state mutex so read-only /info and /report
+    // requests are not stalled by key derivation.
     unsigned char derived[32];
     check(PKCS5_PBKDF2_HMAC(code.data(), code.size(),
-                            reinterpret_cast<const unsigned char *>(salt.data()), salt.size(),
-                            iterations, EVP_sha256(), sizeof(derived), derived) == 1,
+                            reinterpret_cast<const unsigned char *>(snap_salt.data()),
+                            snap_salt.size(), snap_iterations, EVP_sha256(), sizeof(derived),
+                            derived) == 1,
           "verification unavailable");
-    if (!remaining(window_end)) return {403, R"({"error":"enrollment_closed"})"};
-    if (CRYPTO_memcmp(derived, code_hash.data(), sizeof(derived))) {
+    bool matched = CRYPTO_memcmp(derived, snap_hash.data(), sizeof(derived)) == 0;
+
+    std::lock_guard<std::mutex> guard(mutex);
+    check(healthy, "state unavailable");
+    if (int retry = remaining(lock_end)) return locked_response(retry);
+    if (!remaining(window_end) || pending != snap_pending)
+        return {403, R"({"error":"enrollment_closed"})"};
+    if (!matched) {
         if (++failures >= config.max_failures) {
             failures = 0;
-            locked_until = time(nullptr) + config.lockout_seconds;
+            auto now = time(nullptr);
+            lockout_started_at = now;
+            locked_until = now + config.lockout_seconds;
+            lockout_lifetime = config.lockout_seconds;
+            lockout_boot_id = current_boot_id;
             lock_end = Clock::now() + seconds(config.lockout_seconds);
             save();
-            return locked(config.lockout_seconds);
+            return locked_response(config.lockout_seconds);
         }
         save();
         return {401, "{\"error\":\"invalid_code\",\"attempts_remaining\":" +
@@ -318,8 +475,9 @@ Response AdminState::enroll(const string &body) {
     check(RAND_bytes(random, sizeof(random)) == 1, "cannot issue token");
     auto token = hex(random, sizeof(random));
     prune_sessions();
-    sessions.push_back({token_hash(token), time(nullptr) + config.session_ttl,
-                        Clock::now() + seconds(config.session_ttl)});
+    auto now = time(nullptr);
+    sessions.push_back({token_hash(token), now, now + config.session_ttl, config.session_ttl,
+                        current_boot_id, Clock::now() + seconds(config.session_ttl)});
     close_window();
     save();
     return {200, "{\"api_version\":1,\"token\":\"" + token + "\",\"expires_in\":" +
@@ -331,14 +489,19 @@ bool AdminState::authorize(const string &header, bool logout) {
     auto hash = token_hash(header.substr(7));
     std::lock_guard<std::mutex> guard(mutex);
     if (!healthy) return false;
-    prune_sessions();
+    bool pruned = prune_sessions();
     auto found = sessions.end();
     for (auto it = sessions.begin(); it != sessions.end(); ++it) {
         if (!CRYPTO_memcmp(hash.data(), it->hash.data(), hash.size())) found = it;
     }
-    if (found == sessions.end()) return false;
+    if (found == sessions.end()) {
+        if (pruned) save();
+        return false;
+    }
     if (logout) {
         sessions.erase(found);
+        save();
+    } else if (pruned) {
         save();
     }
     return true;

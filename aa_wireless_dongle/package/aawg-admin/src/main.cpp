@@ -9,7 +9,7 @@
 
 namespace {
 int integer(const std::string &s, int minimum = 1, int maximum = INT_MAX) {
-    int n;
+    int n = 0;
     auto end = s.data() + s.size();
     auto result = std::from_chars(s.data(), end, n);
     if (result.ec != std::errc{} || result.ptr != end || n < minimum || n > maximum)

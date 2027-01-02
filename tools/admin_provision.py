@@ -2,6 +2,7 @@
 """Prepare a WirelessAA SD card for one owner enrollment or revocation."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import json
@@ -26,6 +27,24 @@ def openssl(*args, data=b""):
                           check=True).stdout
 
 
+def _validate_existing_cert(cert, bind_ip):
+    dates = openssl("x509", "-dates", "-noout", data=cert).decode("ascii")
+    nb = re.search(r"^notBefore=(.+)$", dates, re.M)
+    na = re.search(r"^notAfter=(.+)$", dates, re.M)
+    if not nb or not na:
+        raise ValueError("certificate validity dates missing")
+    fmt = "%b %d %H:%M:%S %Y GMT"
+    now = datetime.now(timezone.utc)
+    start = datetime.strptime(nb[1].strip(), fmt).replace(tzinfo=timezone.utc)
+    end = datetime.strptime(na[1].strip(), fmt).replace(tzinfo=timezone.utc)
+    if now < start or now > end:
+        raise ValueError("certificate is not currently valid")
+    san = openssl("x509", "-ext", "subjectAltName", "-noout", data=cert).decode("ascii")
+    ip_sans = re.findall(r"IP Address:([0-9.]+)", san)
+    if bind_ip not in ip_sans:
+        raise ValueError(f"certificate subjectAltName does not include IP {bind_ip}")
+
+
 def identity(args):
     device = args.device_id
     if device is not None and not re.fullmatch("[0-9a-f]{16}", device):
@@ -37,6 +56,7 @@ def identity(args):
         key = openssl("pkey", "-in", args.key, "-passin", "pass:")
         if openssl("x509", "-pubkey", "-noout", data=cert) != openssl("pkey", "-pubout", data=key):
             raise ValueError("certificate and key do not match")
+        _validate_existing_cert(cert, args.bind_ip)
         subject = openssl("x509", "-subject", "-nameopt", "RFC2253", "-noout", data=cert)
         match = re.search(rb"CN=WirelessAA-([0-9a-f]{16})(?:,|$)", subject)
         if match:
@@ -113,6 +133,8 @@ def main():
     enroll.add_argument("--device-id", type=str.lower)
     enroll.add_argument("--cert", type=Path)
     enroll.add_argument("--key", type=Path)
+    enroll.add_argument("--export-cert", type=Path,
+                        help="write public device certificate PEM to this path")
     args = parser.parse_args()
     path = args.boot_dir / "aawg-admin-enroll.json"
     try:
@@ -122,6 +144,9 @@ def main():
             record = dict(schema_version=1, action="revoke", revocation_id=secrets.token_hex(16))
             summary = record.copy()
         write_record(path, record)
+        if args.action == "enroll" and args.export_cert:
+            args.export_cert.write_text(record["cert_pem"], encoding="ascii")
+            summary["cert_file"] = str(args.export_cert)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if args.json:

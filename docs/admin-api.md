@@ -29,31 +29,42 @@ incident management or arbitrary command endpoint.
    wirelessaa-enroll://v1?host=10.0.0.1&port=8443&device=<16 hex>&fp=<64 hex>&code=XXXX-XXXX-XXXX
    ```
 
-3. Eject the card, boot the service image and connect to the local service
-   network. Confirm the TLS identity as described below, then submit the
-   code within 600 seconds. The owner credential is independent of the
-   Wi-Fi password. Keep the returned bearer token in protected storage.
+3. For a separate phone or computer to join the dongle's local AP during
+   a service session, temporarily set a known `AAWG_WIFI_PASSWORD` in
+   `WirelessAA/aawgd.conf` (and remove it afterward so normal boots
+   resume generating a random Wi-Fi password). Eject the card, boot the
+   service image and connect to the dongle's local Wi-Fi. Confirm the
+   TLS identity as described below, then submit the code within 600
+   seconds. The owner credential is independent of the Wi-Fi password.
+   Keep the returned bearer token in protected storage.
 4. After enrollment, remove `aawg-admin-enroll.json` on the next offline
    card visit. The boot partition is normally read-only on the dongle.
    A consumed file cannot enroll again while the persistent state survives.
 
 The tool accepts `--bind-ip` (default `10.0.0.1`, limited to RFC1918 IPv4
 or `127.0.0.1`), `--port` (1–65535, default 8443), `--window-seconds`
-(60–1800) and `--device-id` (16 hex digits). It generates a P-256 key and
-a self-signed certificate for the selected IP and loopback, valid for
-1,825 days. To open another window with the same identity, supply both
-`--cert cert.pem --key key.pem` from the device's private state directory
-on the offline card. Use the same IP covered by that certificate. A new
-identity invalidates old sessions. Each enrollment has a fresh random ID
-and a 60-bit code. The card stores a 16-byte salt and a PBKDF2-HMAC-SHA256
-verifier with 100,000 iterations. The plaintext code appears only in the
-tool's output.
+(60–1800), `--device-id` (16 hex digits) and `--export-cert <path>` (to
+write only the public `cert.pem` for owner verification or experimental
+browser trust setup). It generates a P-256 key and a self-signed
+certificate for the selected IP and loopback, valid for 1,825 days. To
+open another window with the same identity, supply both `--cert cert.pem
+--key key.pem` from the device's private state directory on the offline
+card; the tool validates that the certificate is currently valid and
+includes `--bind-ip` in its IP Subject Alternative Names. A new identity
+invalidates old sessions. Each enrollment has a fresh random ID and a
+60-bit code. The card stores a 16-byte salt and a PBKDF2-HMAC-SHA256
+verifier (100,000–600,000 iterations accepted by the daemon). The
+plaintext code appears only in the tool's output.
 
 **Protect the card.** The atomic boot file also contains the unencrypted
-private key. The tool creates it with mode 0600 where supported. FAT uses
-mount permissions, so restrict physical and host access. The daemon keeps
-`cert.pem`, `key.pem` and `state.json` under `/persist/aawg-admin` with
-mode 0600. Deleting or restoring older state can undo replay protection.
+private key. The tool creates it with mode 0600 where supported, and the
+board `fstab` files mount `/boot` with `ro,noatime,umask=0077` so
+unprivileged processes on the dongle cannot read `/boot/aawg-admin-enroll.json`.
+FAT still relies on physical and host access control while mounted on a
+computer. The daemon stores versioned identity files (`cert.<gen>.pem`,
+`key.<gen>.pem`) and `state.json` under `/persist/aawg-admin` with mode
+0600, committing state atomically before removing older generations.
+Deleting or restoring older state can undo replay protection.
 
 ### Service mode and revocation
 
@@ -62,13 +73,28 @@ record permits the listener to start on its configured address. To reuse
 a session after a reboot, explicitly set `AAWG_SERVICE_MODE=1` in
 `aawgd.conf` on the card. This passes `--service-mode` and requires both a
 valid persisted identity and an unexpired session when no enrollment is
-active. Remove the setting to disable this behavior. The process drops to
-`nobody` after binding. It does not configure networking or enable SSH.
+active. Remove both `AAWG_SERVICE_MODE=1` and any temporary
+`AAWG_WIFI_PASSWORD` to restore normal boot behavior. The process drops
+to `nobody` after binding. It does not configure networking or enable SSH.
 
 The running service uses a monotonic enrollment deadline. It can still
 serve the public page and status after the window closes. Reports require
-an active session at every request. Session expiry and restoration of
-timeouts across boots depend on an accurate device clock.
+an active session at every request. Persisted sessions record their
+issuance time, original lifetime and kernel `boot_id`: on restore, any
+session whose clock moved backward, whose remaining time exceeds its
+original grant, or that crosses a reboot without a trustworthy wall clock
+is rejected and pruned immediately. Unused enrollment windows are also
+bound to the boot in which they opened.
+
+### Browser panel status (experimental)
+
+The Flutter app verifies the pinned DER SHA-256 fingerprint, certificate
+validity window and IP SAN directly without modifying system trust roots.
+Live HTTPS access from a web browser remains **experimental** until a
+practical verified certificate-trust flow (using `--export-cert`) is
+demonstrated on a target browser and second device. Offline file viewing
+in `tools/admin/index.html` remains the supported browser path in the
+meantime.
 
 To revoke access, power down, mount the card and run the following command.
 
