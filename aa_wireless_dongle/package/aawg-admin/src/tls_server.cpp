@@ -194,8 +194,13 @@ void client(int socket, SSL_CTX *ctx, const Config &config, AdminState &state, D
     auto response = receive(ssl.get(), deadline, config, state);
     auto reply = serialize(response);
     auto end = steady_clock::now() + milliseconds(ms);
-    auto send = [&] { return SSL_write(ssl.get(), reply.data(), reply.size()); };
-    if (tls_io(ssl.get(), end, send) < 0) return;
+    for (size_t sent = 0; sent < reply.size();) {
+        int n = tls_io(ssl.get(), end, [&] {
+            return SSL_write(ssl.get(), reply.data() + sent, reply.size() - sent);
+        });
+        if (n <= 0) return;
+        sent += static_cast<size_t>(n);
+    }
     SSL_shutdown(ssl.get());
     if (response.status == 413 || response.status == 400) {
         // Unread TCP data can reset the connection before the error reaches
