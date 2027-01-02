@@ -2,11 +2,139 @@
 
 The dongle produces a bounded JSON snapshot on request. The [web viewer](../tools/admin/index.html)
 and the Flutter prototype share [the same fixtures](../tests/fixtures/admin/).
-No HTTP listener, write API or new boot service is installed by this feature.
-The planned read-only resource is `GET /api/v1/report` with
-`Content-Type: application/json`. Any network mock is for development
-with synthetic data only. See [stage 3](../tasks/dongle-roadmap.md#etapp-3)
-for ownership and connection requirements before enabling service access.
+Normal images keep diagnostics local. The optional `BR2_PACKAGE_AAWG_ADMIN`
+package adds SD-card enrollment, an authenticated HTTPS report and the same
+web page for [stages 3.4–3.6](../tasks/dongle-roadmap.md#etapp-3).
+No board defconfig enables it. There is no remote configuration, log dump,
+incident management or arbitrary command endpoint.
+
+## Owner enrollment on a service image
+
+1. Power down the dongle. Mount its **WirelessAA** boot partition on a
+   trusted computer. Use Python 3 and the OpenSSL CLI. For example, with
+   the partition mounted at `/media/WirelessAA`, run the following command.
+
+   ```sh
+   python3 tools/admin_provision.py enroll --boot-dir /media/WirelessAA
+   ```
+
+2. Keep the printed code and enrollment URI private. Save the device ID
+   and certificate fingerprint through this trusted channel. Both commands
+   support `--json` for local tooling. Enrollment JSON output includes
+   `uri`, `code`, `device_id`, `fingerprint_sha256`, `enrollment_id` and
+   `output_file`. Do not send the URI to a web service, log it or put it in
+   an HTTP request.
+
+   ```text
+   wirelessaa-enroll://v1?host=10.0.0.1&port=8443&device=<16 hex>&fp=<64 hex>&code=XXXX-XXXX-XXXX
+   ```
+
+3. Eject the card, boot the service image and connect to the local service
+   network. Confirm the TLS identity as described below, then submit the
+   code within 600 seconds. The owner credential is independent of the
+   Wi-Fi password. Keep the returned bearer token in protected storage.
+4. After enrollment, remove `aawg-admin-enroll.json` on the next offline
+   card visit. The boot partition is normally read-only on the dongle.
+   A consumed file cannot enroll again while the persistent state survives.
+
+The tool accepts `--bind-ip` (default `10.0.0.1`, limited to RFC1918 IPv4
+or `127.0.0.1`), `--port` (1–65535, default 8443), `--window-seconds`
+(60–1800) and `--device-id` (16 hex digits). It generates a P-256 key and
+a self-signed certificate for the selected IP and loopback, valid for
+1,825 days. To open another window with the same identity, supply both
+`--cert cert.pem --key key.pem` from the device's private state directory
+on the offline card. Use the same IP covered by that certificate. A new
+identity invalidates old sessions. Each enrollment has a fresh random ID
+and a 60-bit code. The card stores a 16-byte salt and a PBKDF2-HMAC-SHA256
+verifier with 100,000 iterations. The plaintext code appears only in the
+tool's output.
+
+**Protect the card.** The atomic boot file also contains the unencrypted
+private key. The tool creates it with mode 0600 where supported. FAT uses
+mount permissions, so restrict physical and host access. The daemon keeps
+`cert.pem`, `key.pem` and `state.json` under `/persist/aawg-admin` with
+mode 0600. Deleting or restoring older state can undo replay protection.
+
+### Service mode and revocation
+
+On a normal boot `S94aawg-admin` skips the service. A fresh enrollment
+record permits the listener to start on its configured address. To reuse
+a session after a reboot, explicitly set `AAWG_SERVICE_MODE=1` in
+`aawgd.conf` on the card. This passes `--service-mode` and requires both a
+valid persisted identity and an unexpired session when no enrollment is
+active. Remove the setting to disable this behavior. The process drops to
+`nobody` after binding. It does not configure networking or enable SSH.
+
+The running service uses a monotonic enrollment deadline. It can still
+serve the public page and status after the window closes. Reports require
+an active session at every request. Session expiry and restoration of
+timeouts across boots depend on an accurate device clock.
+
+To revoke access, power down, mount the card and run the following command.
+
+```sh
+python3 tools/admin_provision.py revoke --boot-dir /media/WirelessAA
+```
+
+Boot once with this record **before** preparing another enrollment. Each
+new revocation ID clears all sessions and closes pending enrollment. The
+daemon records the ID and exits without listening. Replaying a processed
+revocation has no further effect. Revocation keeps the certificate and
+key. Generate a fresh identity if the key may have been copied.
+
+### Verifying TLS before sending credentials
+
+Use HTTPS with TLS 1.2 or newer. The pin is the lowercase 64-hex SHA-256
+of the leaf certificate's **DER bytes**. Compare it with the provisioning
+output on every connection and verify the service IP and certificate
+validity. For a trusted offline copy, compute the pin locally.
+
+```sh
+openssl x509 -in cert.pem -outform DER | openssl dgst -sha256
+curl --cacert cert.pem https://10.0.0.1:8443/api/v1/info
+```
+
+Match the device ID and fingerprint in the response to the provisioning
+record. The public information endpoint cannot establish trust on its own.
+A browser must already trust the verified device certificate before
+loading the page. Page JavaScript cannot authenticate its own TLS
+connection. Never click through warnings or disable verification. Use
+offline report viewing if verified browser trust is unavailable.
+
+### HTTP/1.1 contract
+
+| Resource | Access and response |
+| --- | --- |
+| `GET /` | Public local HTML panel. Missing file returns 404. |
+| `GET /api/v1/info` | Public JSON with `api_version`, `device_id`, `fingerprint_sha256`, `enrollment_open`, `enrollment_remaining_s`, `locked_out`, `lockout_remaining_s` and `capabilities: ["report"]`. |
+| `POST /api/v1/enroll` | Send `Content-Type: application/json` and `{"code":"XXXX-XXXX-XXXX"}` in at most 512 bytes. ASCII case, spaces and hyphens are ignored. Success consumes the ID and returns 200 with `api_version`, `token`, `expires_in` (default 3600 seconds), `device_id` and `fingerprint_sha256`. |
+| `GET /api/v1/report` | Requires `Authorization: Bearer <token>`. Returns the JSON snapshot below or 503 `report_unavailable`. |
+| `POST /api/v1/logout` | Same bearer header. Invalidates that session and returns 204 with no body. |
+
+Only the SHA-256 digest of each random 64-hex token and its expiry are
+persisted for authentication. Missing, invalid or expired credentials
+return 401 `unauthorized`. An incorrect code returns 401 `invalid_code`
+with `attempts_remaining`. The fifth failure starts a persistent 300-second
+lockout and returns 429 `locked_out` with a `Retry-After` header and
+`retry_after` seconds in JSON. The lockout also applies to correct codes.
+A closed window returns 403 `enrollment_closed`. Errors use the JSON
+`error` field. Unknown paths return 404 and wrong methods return 405.
+
+Each connection carries one request of at most 4,096 bytes. Up to eight
+clients can connect concurrently. The TLS handshake and request share a
+three-second deadline. Report collection calls only
+`/usr/bin/aawgd-diagnostics --report`, with a separate three-second
+timeout and an 8,192-byte limit. The service account needs read access to
+the log for this to work. A missing, malformed or oversized report fails
+closed. The host test override `--report-file` reads a fixed snapshot.
+
+All responses send `Cache-Control: no-store`, `X-Content-Type-Options:
+nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and
+`Connection: close`. The page also sends the following policy.
+
+```http
+Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'
+```
 
 ## Local operations
 
@@ -80,8 +208,8 @@ python3 -B tests/admin_report_test.py -v
 python3 -B tests/audio_report_test.py -v
 ```
 
-The viewer opens files locally, renders text without HTML interpretation
-and has no network access. The browser test requires Node.js and Playwright
+In offline mode the viewer opens files locally and renders text without
+HTML interpretation. The browser test requires Node.js and Playwright
 with Chromium. Optionally set `ADMIN_CHROMIUM` to an installed executable.
 
 ```sh

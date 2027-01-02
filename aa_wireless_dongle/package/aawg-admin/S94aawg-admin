@@ -1,0 +1,39 @@
+#!/bin/sh
+
+DAEMON="aawg-admin"
+PIDFILE="/var/run/$DAEMON.pid"
+
+case "$1" in
+	start)
+		# rcS exports the settings from /etc/aawgd.conf on boot.
+		if [ -z "$AAWG_CONF_SOURCED" ] && [ -r /etc/aawgd.conf ]; then
+			# shellcheck source=/dev/null
+			. /etc/aawgd.conf
+		fi
+		set -- --user nobody
+		if [ "$AAWG_SERVICE_MODE" = 1 ]; then
+			set -- "$@" --service-mode
+		elif [ ! -f /boot/aawg-admin-enroll.json ]; then
+			echo "aawg-admin disabled"
+			exit 0
+		fi
+		# Do not pass exported Wi-Fi credentials to the service.
+		env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin start-stop-daemon \
+			-S -b -q -m -p "$PIDFILE" -x "/usr/bin/$DAEMON" -- "$@"
+		;;
+	stop)
+		[ -f "$PIDFILE" ] || exit 0
+		start-stop-daemon -K -q -p "$PIDFILE" -x "/usr/bin/$DAEMON" || :
+		while start-stop-daemon -K -t -q -p "$PIDFILE" -x "/usr/bin/$DAEMON"; do
+			sleep 1
+		done
+		rm -f "$PIDFILE"
+		;;
+	restart)
+		"$0" stop && "$0" start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}" >&2
+		exit 1
+		;;
+esac
